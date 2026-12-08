@@ -169,7 +169,7 @@ def _(clave, **kw):
 def read_entry(path):
     data = {}
     try:
-        for line in path.read_text().splitlines():
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             if "=" not in line:
                 continue
             k, v = line.split("=", 1)
