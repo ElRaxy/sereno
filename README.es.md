@@ -1062,7 +1062,8 @@ elegible no hay aviso. Este modo sale con 0 salvo errores de uso.
 sereno --demo          # o SERENO_DEMO=1 sereno
 ```
 
-Sesiones inventadas, proyectos inventados. **Úsalo para cualquier cosa que publiques.** El panel
+Sesiones inventadas, proyectos inventados. Vale para el selector, `--list`, `--now` y `--json`;
+`--disk`, `--hoy`, `--find` y `--restore` no tienen demo y lo dicen. **Úsalo para cualquier cosa que publiques.** El panel
 de detalle enseña prompts y respuestas reales, así que una captura de un gestor de sesiones es
 una forma sorprendentemente eficaz de publicar el trabajo de un cliente — la primera toma del GIF
 de arriba salió con nombres de clientes dentro, y por eso existen el modo demo y un test que lo
@@ -1141,8 +1142,10 @@ Si tus sesiones corren dentro de tmux, además tienes memoria en vivo por sesió
 una terminal enganchada, y poder matarlas de verdad. En macOS con Warp, `ENTER` abre la sesión en
 una **ventana nueva** en vez de quedarse con la que estás mirando.
 
-Los dos son opcionales. Sin ellos funciona todo menos la columna de memoria — que entonces no
-ocupa nada, en vez de quedarse ahí vacía — y `ENTER` hace `exec` sobre la terminal actual.
+Los dos son opcionales. Sin ellos pierdes la columna de memoria — que entonces no ocupa nada, en
+vez de quedarse ahí vacía — y cerrar sesiones, y `ENTER` hace `exec` sobre la terminal actual.
+También dejas de ver las quietas: fuera de tmux, una sesión que terminó su turno hace más de 90
+segundos cuenta como historial aunque su ventana siga abierta. Pulsa `TAB` para verla.
 
 Abrir **varias a la vez** —`r` y `c`— va por uno de estos. `r` pregunta por cuál, cuando hay más
 de uno a mano; con uno solo no hay nada que elegir y no aparece ningún cuadro — salvo que
@@ -1304,9 +1307,9 @@ ejecuta, y es donde se reporta cualquier cosa explotable.
 Mira `ls ~/.claude/projects`, que es lo único que necesita. Si la carpeta está vacía es que no
 has usado Claude Code en esta máquina (o `$HOME` no es el que crees, cosa que pasa bajo `sudo`).
 
-Si lista sesiones pero faltan las que esperabas, seguramente estén en la pestaña
-**`historial`** y no en `claude`: todo aquello cuyo transcript lleve más de 90 segundos quieto
-cuenta como reanudable, no como vivo. Pulsa `TAB`.
+Si lista sesiones pero faltan las que esperabas, pulsa `TAB`: fuera de tmux, una sesión que terminó
+su turno y lleva 90 segundos quieta cuenta como historial, no como viva, y el historial solo se
+carga entonces.
 
 </details>
 

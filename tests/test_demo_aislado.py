@@ -35,6 +35,11 @@ def main():
     )) + "\n")
     os.utime(t, (time.time(), time.time()))
 
+    # Y una cuota que no es la de nadie: `--json` y la cabecera leen ese fichero.
+    os.environ["SERENO_DIR"] = str(tmp)
+    (tmp / "cuota.json").write_text(json.dumps({"session_pct": 73, "weekly_pct": 41,
+                                                "fetched_at": time.time()}))
+
     ns = carga(tmp)
     fallos = []
     for nombre in ("live_sessions", "orphans", "sesiones_externas",
@@ -52,6 +57,28 @@ def main():
     # es la funcion que mas facil se olvida al anadir una guarda, porque no pinta filas.
     if ns["buscar"](CANARIO, todo=True):
         fallos.append("buscar: en modo demo ha leido transcripts de verdad")
+
+    # `--disk` ensena titulos y proyectos, y no pasaba por ninguna de las de arriba.
+    peso = ns["peso_historial"]()
+    if peso["sesiones"] or CANARIO in json.dumps(peso, default=str):
+        fallos.append("peso_historial: en modo demo ha medido transcripts de verdad")
+
+    # Y las ordenes sin version inventada lo dicen en vez de leer lo real o salir vacias.
+    import subprocess
+    entorno = dict(os.environ, SERENO_LANG="en", SERENO_TMUX_SOCK="no-existe-este-socket")
+    for v in ("SERENO_DEMO", "CLAUDE_DEMO"):       # que lo active el flag, no `carga()`
+        entorno.pop(v, None)
+    for orden in (["--disk"], ["--hoy"], ["--find", CANARIO], ["--restore"]):
+        r = subprocess.run([sys.executable, str(RAIZ / "sereno"), "--demo", *orden],
+                           capture_output=True, text=True, env=entorno, timeout=60)
+        if r.returncode != 2 or "no demo" not in r.stdout:
+            fallos.append(f"--demo {orden[0]}: sale con {r.returncode} y dice {r.stdout[:80]!r}")
+
+    r = subprocess.run([sys.executable, str(RAIZ / "sereno"), "--demo", "--json"],
+                       capture_output=True, text=True, env=entorno, timeout=60)
+    cuota = {k: v for k, v in json.loads(r.stdout).items() if k.startswith("quota")}
+    if not cuota or any(v is not None for v in cuota.values()):
+        fallos.append(f"--demo --json ensena la cuota de verdad: {cuota}")
 
     # y la salida que se graba en el GIF tampoco puede traerlo
     import io, contextlib

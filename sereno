@@ -2148,6 +2148,8 @@ def lee_cuota():
     porque cuestan un `ps` o abrir cuarenta transcripts; esta no cuesta nada, y una cache
     aqui solo serviria para servir un numero viejo.
     """
+    if DEMO:
+        return {}
     try:
         d = json.loads(CUOTA.read_text())
         return d if isinstance(d, dict) else {}
@@ -7476,6 +7478,8 @@ def _T():
         "Sessions that died": "Sesiones que murieron",
         "Stopped {n} sessions.": "Paradas {n} sesiones.",
         "Stopped {s}.": "Parada {s}.",
+        "{f} reads your real history: it has no demo.":
+            "{f} lee tu historial de verdad: no tiene demo.",
         "No session called {s} is open in tmux.":
             "No hay ninguna sesi\u00f3n abierta en tmux que se llame {s}.",
         "{n} not open in tmux: nothing to stop there.":
@@ -7719,7 +7723,7 @@ def peso_historial(tope=20):
     n = n_sub = n_tirar = 0
     bytes_tot = bytes_sub = bytes_sin_sitio = bytes_tirar = 0
     n_sin_sitio = 0
-    for d in sorted(PROJECTS.iterdir()) if PROJECTS.is_dir() else ():
+    for d in sorted(PROJECTS.iterdir()) if PROJECTS.is_dir() and not DEMO else ():
         if not d.is_dir():
             continue
         for jl in d.glob("*.jsonl"):
@@ -8716,6 +8720,13 @@ def main():
         global USO
         USO = True
         argv = [a for a in argv if a != "--usage"]
+    if DEMO:
+        # Estas leen el historial de verdad y no tienen version inventada. Se dice: un
+        # "no hay nada" en la demo parece que la orden no funciona.
+        for f in ("--disk", "--hoy", "--today", "--find", "--restore", "--restaurar"):
+            if f in argv:
+                print(_("{f} reads your real history: it has no demo.", f=f))
+                return 2
     for malo in flags_desconocidos(argv):
         cerca = _parecido(malo)
         print(_("unknown option: {f}", f=malo)

@@ -38,6 +38,10 @@
 - `r` vuelve a reabrir sesiones huérfanas. Desde que pregunta dónde abrirlas y con qué modelo,
   el selector se cerraba con «sin cambios».
 - `--find` encuentra palabras con tilde o eñe en mayúscula («Índice», «ESPAÑA»).
+- `--demo --disk` enseñaba títulos y proyectos de verdad, y `--demo` tu cuota. Las órdenes que solo leen el
+  historial real (`--disk`, `--hoy`, `--find`, `--restore`) dicen en la demo que no tienen.
+- Los README dicen qué se pierde sin tmux: además de la memoria, cerrar sesiones y ver las que
+  llevan más de 90 segundos esperándote, que pasan al historial (`TAB`).
 
 ## 1.43.0
 

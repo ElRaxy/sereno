@@ -1091,7 +1091,8 @@ means no notification. This mode exits with 0 except for usage errors.
 sereno --demo          # or SERENO_DEMO=1 sereno
 ```
 
-Invented sessions, invented projects. **Use this for anything you publish.** The detail panel
+Invented sessions, invented projects. It covers the picker, `--list`, `--now` and `--json`;
+`--disk`, `--hoy`, `--find` and `--restore` have no demo and say so. **Use this for anything you publish.** The detail panel
 shows real prompts and real replies, so a screenshot of a session manager is an unusually
 efficient way to leak a client's work — the first take of the GIF above went out with customer
 names in it, which is why demo mode and a test that guards it both exist.
@@ -1170,9 +1171,10 @@ If your sessions run inside tmux you also get live memory per session, which one
 terminal attached, and the ability to actually kill them. On macOS with Warp, `ENTER` opens a
 session in a **new window** instead of taking over the one you're reading.
 
-Both optional. Without them everything works except the memory column — which then takes no space
-at all, rather than sitting there empty — and `ENTER` execs into the session in the current
-terminal.
+Both optional. Without them you lose the memory column — which then takes no space at all, rather
+than sitting there empty — and closing sessions, and `ENTER` execs into the session in the current
+terminal. You also lose sight of the idle ones: outside tmux, a session that finished its turn more
+than 90 seconds ago counts as history even if its window is still open. Press `TAB` to see it.
 
 **Several at once** — `r` and `c` — goes through one of these. `r` asks which, when more than
 one is around; with a single one there is nothing to choose and no box appears — unless
@@ -1333,9 +1335,9 @@ Check `ls ~/.claude/projects` — that's the only thing it needs. If the folder 
 haven't run Claude Code on this machine (or `$HOME` isn't what you think, which happens under
 `sudo`).
 
-If it lists sessions but the ones you expected are missing, they're probably in the
-**`history`** tab rather than `claude`: anything whose transcript hasn't moved in 90 seconds
-counts as resumable, not live. Press `TAB`.
+If it lists sessions but the ones you expected are missing, press `TAB`: outside tmux, a session
+that finished its turn and hasn't moved in 90 seconds counts as history, not live, and history is
+only loaded then.
 
 </details>
 

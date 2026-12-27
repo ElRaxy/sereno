@@ -199,7 +199,11 @@ def main():
       "un dato de hace tres horas se pinta igual de fresco que uno de ahora: %r" % viejo)
 
     # ── y el contrato de --json, corriendo el programa de verdad ─────────────────
-    entorno = dict(os.environ, SERENO_DEMO="1", SERENO_DIR=str(CASA / "vacio"))
+    # En una casa vacia y no en la demo, que a proposito no lee la cuota de nadie.
+    entorno = dict(os.environ, HOME=str(CASA / "vacio"), SERENO_DIR=str(CASA / "vacio"),
+                   SERENO_TMUX_SOCK="no-existe-este-socket")
+    for v in ("SERENO_DEMO", "CLAUDE_DEMO"):
+        entorno.pop(v, None)
     sin = json.loads(subprocess.run([sys.executable, str(RAIZ / "sereno"), "--json"],
                                     capture_output=True, text=True, env=entorno).stdout)
     f(sin["quota_session_pct"] is None and sin["quota_weekly_pct"] is None
