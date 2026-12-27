@@ -14,12 +14,15 @@ README says what the published version does not have yet.
 
 **Reads**
 
-- `~/.claude/projects/**/*.jsonl` and the equivalent directories for Codex, Gemini and
-  Antigravity. It parses transcripts; it never writes to one.
+- `~/.claude/projects/**/*.jsonl`, the `custom-title.json` beside a session you renamed, and the equivalent directories for Codex, Gemini and
+  Antigravity. It parses transcripts, some of them whole; it never writes to one.
 - `~/.claude/sessions/*.json`, where Claude Code notes which of its processes are alive.
 - `~/.claude/settings.json`, for the context window your model is configured with.
-- `~/.local/share/kilo/kilo.db`, the Kilo Code database, read-only.
+- `~/.local/share/kilo/kilo.db` and any `kilo-*.db` next to it, the Kilo Code database, read-only.
+  SQLite may create its `-shm` and `-wal` files there.
 - `~/.claude/restore/`, the snapshots `--restore` works from. Another tool writes them.
+- `.agents/runs/*/status.json` in the folder a running Codex works in, and `$SERENO_RUNS_DIR/*/status.json` if you set it.
+- `/proc/<pid>/cwd` on Linux, and whether a parent folder of a session has a `.git`.
 - `~/.sereno/cuota.json`, the percentages `sereno-cuota` leaves there, if you use it.
 
 **Writes**
@@ -27,28 +30,34 @@ README says what the published version does not have yet.
 - `~/.claude/warp-sessions/` (override with `SERENO_REGISTRY`). Its own registry of live
   sessions, the archive it moves closed entries into, `closed-recientes.txt` with the ids of what
   you just closed, `sereno-crash.log` if the interface fails, and a `preferencias.json` holding
-  your sort order, the launcher you last chose and where you last handed over.
-- `~/.warp/launch_configurations/*.yaml`, a launch file for Warp when reopening tabs. It stays
-  there. After a handover (`c`) it holds the briefing: by default the last prompt, the last reply
+  the last CLI you handed over to and where you last opened windows.
+- `~/.warp/launch_configurations/*.yaml`, a launch file for Warp when reopening tabs. `r` writes it
+  even when the tabs go somewhere else. It stays there, with the session titles, and a title can be
+  one of your first messages. After a handover (`c`) it holds the briefing: by default the last prompt, the last reply
   and the path of the transcript. It is `0600`, and `SERENO_RELEVO=seco` leaves
   those three and the title out, not the tool calls.
 - `~/.claude/restore/avisado-*`, an empty file so that `--restore --notify` warns once per boot.
-- `~/.sereno/lanzar/lanza-*.sh`, a throwaway script per tab when the tabs go to tmux or
-  Terminal.app, which take the command as one string. Outside `/tmp` on purpose: a handover
+- `~/.sereno/lanzar/lanza-*.sh`, a throwaway script per tab when the tabs go to tmux, iTerm2,
+  Terminal.app, kitty or cmux, which take the command as one string, and for every `--restore`, Warp included; also `puerta-*`
+  files that
+  stagger a `--restore`. Outside `/tmp` on purpose: a handover
   briefing carries conversation text, and `/tmp` is readable by every user on the machine.
 
 **Runs**
 
-- `ps` and `tmux` to see what is alive, `open` to hand a launch file to Warp, `defaults` to
-  read your macOS locale, `osascript` (macOS) or `notify-send` (Linux) for `--watch` alerts.
+- `ps` and `tmux` to see what is alive, `open` to hand a session to Warp or kitty, `defaults` to
+  read your macOS locale, `osascript` for iTerm2 and Terminal.app windows, and `osascript` (macOS)
+  or `notify-send` (Linux) for alerts. `ps` returns the full command line of every process it can
+  see; sereno keeps only the Claude and Codex ones.
 - With `--restore`, `sysctl` for the boot time and, if it is installed, `cmux` to rebuild its
   workspaces.
 - `/bin/sh -c <the session's own command>` when you press ENTER outside Warp. It replaces
   itself with that shell so the session inherits your terminal.
-- Nothing else. But note what it does **not** run: the command that reopens a session is
+- Nothing else from the program itself. The scripts it writes also use `cat`, `awk`, `date`, `sleep`
+  and `rm`, and `SERENO_RESUME_CMD` runs whatever you put in it. And note what it does **not** run: the command that reopens a session is
   executed by Warp, tmux or Terminal.app, in an *interactive* shell where your aliases apply.
-  That is why the CLI is written into the command as its absolute path (`shutil.which`) and
-  never as a bare name — otherwise an alias called `claude` can add flags to a session you
+  That is why the CLI is written into the command as its absolute path (`shutil.which`) whenever
+  it is on your `PATH`; if it is not, the bare name goes in. With a bare name, an alias called `claude` can add flags to a session you
   reopened. On the author's machine it added `--allow-dangerously-skip-permissions`: the launch
   file read `claude --resume <id>` and `ps` read otherwise. `tests/test_binario_no_alias.py`
   fakes the `PATH` and fails if any of the three places that compose a command drops back to
@@ -60,7 +69,8 @@ README says what the published version does not have yet.
   It goes as an argument of that program, so other users of the machine may see it in `ps` while
   the new session is open.
 - It closes the sessions you mark with SPACE when you press `x`, and the ones you name with
-  `--stop`, `--stop-all`, `--close-sel` or `--stop-sel`. No others.
+  `--stop`, `--close-sel` or `--stop-sel`. `--stop-all` closes every tmux session on the socket it
+  watches (`claude-code` by default), whether or not Claude is running in it, with all its windows.
 
 `tests/test_sin_red.py` walks the source and fails the build if a binary outside that list
 shows up, or if anything opens a socket. `sereno` has no telemetry, no update check and no
@@ -97,8 +107,9 @@ itself describes what you were working on, and a session without one takes your 
 - CI actions are pinned by commit SHA, not by tag, and the workflow token is read-only.
 - Releases are built from a tagged commit on `main`. If a download's contents differ from
   the file in the repository at that tag, don't run it and tell me.
-- Commits from 2026-08-26 onwards are signed with an SSH key registered to my GitHub account,
-  so GitHub marks them Verified. An unsigned or unverified commit on `main` is not mine.
+- Commits after 2026-08-26 are signed: with my SSH key, or with GitHub's own when a pull request is
+  merged there. GitHub marks both Verified. An unsigned commit on `main` dated after that day is not
+  mine.
 - Releases are immutable: once published, neither the tag nor the assets can be changed.
 - `main` takes no direct pushes, mine included. Everything lands through a pull request with
   the six test jobs green, and force-pushes and branch deletion are refused outright.

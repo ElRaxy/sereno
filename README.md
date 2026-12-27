@@ -6,9 +6,9 @@
 
 ### Nine agent sessions open. Which one is stuck?
 
-**A terminal UI that tells you what every coding-agent session is _actually_ doing — not just that it exists.**
+**A terminal UI that tells you what each Claude Code session is _actually_ doing — not just that it exists.**
 
-One Python file · zero dependencies · Claude Code, Codex, Gemini, Antigravity, Kilo Code
+One Python file · zero dependencies · also lists your Codex, Gemini, Antigravity and Kilo Code sessions
 
 <br>
 
@@ -123,7 +123,9 @@ true at once and only the second one tells you anything.
 > Every state is composed **in code** from typed facts read off the transcript — three booleans
 > and a timestamp. No model is asked to summarise anything, so nothing can confidently tell
 > you a session is fine when it isn't. When the facts are missing the row says `unknown`
-> rather than picking the friendly answer.
+> rather than picking the friendly answer. One gap: a session left in the registry
+> after its process died shows as `waiting` or `stopped`, and in `--json` as `waiting` even with no
+> transcript.
 
 ---
 
@@ -253,7 +255,8 @@ nobody resumes anything from because tomorrow it is gone.
   weight is real even if the work isn't yours.
 - `--find` skips them **and says so** — *"(78 throwaway sessions from a temp dir not searched —
   add `--all`)"*. A search that stays quiet about what it skipped answers "never said" when the
-  truth is "never looked". With `--all` it looks, because `--all` means look at everything.
+  truth is "never looked". With `--all` it looks. It searches Claude Code sessions only: Codex,
+  Gemini, Antigravity and Kilo Code are not searched, with or without `--all`.
 
 **The price, stated plainly:** if you genuinely work inside `/tmp`, those sessions won't show up in
 the list. It is a deliberate trade — the rare case gives way to the one that happens every day.
@@ -309,8 +312,9 @@ works it out in this order, and stops at the first that answers:
 5. On top of all of 2–4, a guard: the ceiling can never end up below the context already seen.
    A session holding 560k is not on a 200k ceiling whoever says otherwise.
 
-Rule 5 is what keeps the bar honest: the percentage can never read above 100%, and there is a
-test that fails if it ever does.
+Rule 5 is what keeps the bar honest: the percentage does not read above 100%, and there is a
+test that fails if it ever does. The exception is yours to make: a `SERENO_CTX_MAX` below what
+the session already holds is taken as given.
 
 One caveat comes from picking a model at reopen or handover (the `[m]` toggle): resume a session
 into a bigger window than its transcript recorded, and until the new `cost-state` with the `[1m]`
@@ -495,7 +499,7 @@ recognise, then opens the picker with only those, so `ENTER` puts you back insid
 
 ```bash
 sereno --find "webhook idempotency"
-sereno --find "webhook idempotency" --all     # everything, not just the 200 most recent
+sereno --find "webhook idempotency" --all     # every Claude Code session, not just the 200 most recent
 ```
 
 Searching the raw files instead would have been three lines shorter and useless. Measured over
@@ -535,7 +539,8 @@ sereno --watch --every 60
 
 It reports four transitions, and only transitions: a session **stopping**, two sessions
 **starting** to write in the same place, one **starting** to go in circles, and one **crossing**
-a context threshold. Twenty minutes of the same loop is one line, not one per poll — and a
+a context threshold. If you use `sereno-cuota`, there is a fifth: your plan's 5-hour quota
+reaching 80% or 95%. Twenty minutes of the same loop is one line, not one per poll — and a
 session that is already looping when you start `--watch` is part of the baseline, not news.
 
 The fourth one is the only alert that is not about what a session is doing but about how much
@@ -555,17 +560,24 @@ your system) and a line on stdout, so it works over SSH and pipes fine. The firs
 always silent: it only sets the baseline, otherwise starting it would announce everything you
 already knew.
 
-`--json` gives you every session with a stable `state`
+`--json` gives you your live sessions with a stable `state`
 (`writing` · `in_command` · `waiting` · `stopped` · `unknown`), its context figures, memory and
-idle seconds. **It carries no conversation** — no prompt, no reply, nothing that was said. The
-picker can show you that because you are looking at your own screen; a pipe cannot, so it
-doesn't. A test fails if a field ever sneaks one in.
+idle seconds. **It carries no replies and no whole prompts.** The picker can show you those
+because you are looking at your own screen; a pipe cannot, so it doesn't. One exception: a
+session with no title of its own takes it from one of your first messages, so up to 60
+characters of that can appear in `title`.
 
 ```bash
 sereno --json | jq -r '.sessions[] | select(.state=="waiting") | .title'
-sereno --json --all      # add the resumable history, the equivalent of pressing TAB
+sereno --json --all      # add the resumable Claude Code history
 sereno --json | jq -r '.sessions[] | .session_id'   # to hand to `claude --resume`
 ```
+
+**With no live session, `--json` returns the Claude Code history instead**, or the orphans
+in the registry if there is no history. `select(.source == "claude")` drops the history, not the
+orphans. The other CLIs that `TAB` shows are not in
+`--json`, with or without `--all`. Outside tmux, a session that finished its turn over 90 seconds
+ago is not in it either; there, `--all` does add it.
 
 **`schema` tells you whether your script still works.** The envelope carries `sereno` (the
 program version) and `schema` (the contract version). They move for different reasons: `sereno`
@@ -592,7 +604,7 @@ and silent when the answer is zero:
 ```bash
 sereno_wait() {
   local n
-  n=$(sereno --json 2>/dev/null | jq '[.sessions[] | select(.state=="waiting")] | length')
+  n=$(sereno --json 2>/dev/null | jq '[.sessions[] | select(.state=="waiting" and .source=="claude")] | length')
   [ "${n:-0}" -gt 0 ] && printf ' ⏳%s' "$n"
 }
 PS1='$(sereno_wait) \w $ '
@@ -629,7 +641,7 @@ on it first.
 | `↑` `↓` / `j` `k` | move |
 | `ENTER` | open it |
 | `SPACE` | mark · `v` a range · `a` all · `i` invert · `d` everything idle over an hour |
-| `r` | open the marked ones, all at once — it asks where, if there is more than one place |
+| `r` | open the marked ones, all at once — it asks where, if there is more than one place. In the list of past sessions you get when nothing is live, and in the one `--find` opens, it closes the picker without opening anything: use `ENTER`, one at a time |
 | `c` | hand the marked ones over to another CLI — it asks which, where to open them, and remembers |
 | `n` | what they are **all** running, in one screen |
 | `x` | close the marked ones — asks first, and warns if any is mid-task; what you close stays closed |
@@ -646,17 +658,18 @@ real buttons.
 **And underlined values copy when you click them.** While sereno is running you cannot
 drag-select with the mouse — mouse reporting is on, so the terminal hands the drag to the app —
 so the values you were going to retype are a click instead: the project, the session id, and the
-headers of *what you last said* and *what it last replied*, which copy the whole text and not the
-part that fitted. It goes through OSC 52, which needs no extra program and survives SSH; the
-status line always says what actually landed on the clipboard.
+headers of *what you last said* and *what it last replied*, which copy the text past the part that
+fitted, without its formatting: code blocks are left out. It goes through OSC 52, which needs no
+extra program and survives SSH; the status line says what was sent, and whether it lands depends
+on your terminal (Terminal.app ignores OSC 52).
 
 Two of them copy something you cannot read on screen, on purpose: `project` shows
-`docs-site · main` and copies `/Users/you/code/docs-site`, and the reply header copies the reply
-whole. A click that copied what was painted would hand you back what you had just finished
+`docs-site · main` and copies `/Users/you/code/docs-site`, and the reply header copies more of the
+reply than you see. A click that copied what was painted would hand you back what you had just finished
 reading.
 
-Nothing drops you out of the picker. Closing four sessions and opening a fifth is one visit,
-not five.
+Closing, handing over and, with live sessions, reopening do not drop you out of the picker.
+Closing four sessions and opening a fifth is one visit, not five.
 
 ### `--usage`
 
@@ -674,8 +687,8 @@ sereno --json --usage | jq -r '.sessions[] | "\(.title)  \(.output_tokens) out"'
 It is off by default because the figure lives all over the transcript: the tail is no use, the
 whole file has to be read. Measured here, that is 0.11 ms for the median transcript and 223 ms
 for the largest on disk (89 MB) — fine when you ask for it, wrong for a statusline that runs
-every few seconds. In the picker it costs nothing extra: it is read for the row under the
-cursor, like the rest of the panel, and cached.
+every few seconds. The picker does read it, for every session listed: the row under the cursor
+first, then the rest, a slice at a time, and cached.
 
 #### Reading without blocking
 
@@ -779,7 +792,8 @@ First get your bearings in that directory, then carry on the work above.
 ```
 
 **Your last prompt and the last reply go in there**, up to 1,000 characters each, with the path of
-the transcript and a request to read it. `k` in the box below raises that to 4,000 for one handover
+the transcript and a request to read it. The CLI you hand over to can send all of it to its own
+provider. `k` in the box below raises that to 4,000 for one handover
 and `SERENO_RELEVO=completo` does it every time. `SERENO_RELEVO=seco` leaves those three and the
 title out, because a session with no title of its own takes it from one of its first messages. The
 tool calls stay, with the commands and file names in them. It matters most with Warp: there the briefing travels inside
@@ -824,7 +838,7 @@ session with another model forks it** (`--fork-session`): the old transcript sta
 the new session gets its own id. Without that, one transcript would carry two models, and that
 transcript is where sereno reads the model and the context ceiling from. Reopen with `default`
 and nothing forks. See the caveat under *About that context bar* — a session resumed with a
-bigger window reads low on the bar until its own `cost-state` lands.
+bigger window reads high on the bar until its own `cost-state` lands.
 
 `w` cycles where the windows open, the same question `r` asks. The **last destination goes to the
 front and the last place stays put**: whoever hands over to Codex once hands over to Codex always,
@@ -979,15 +993,17 @@ nothing that belongs to a session, and a heavy history is not a problem — it i
 what to do with. Reading it costs 340ms for 595 sessions: a `stat` on each, the `cwd` from the
 header of each, and the title only of the handful it prints.
 
-Subagent transcripts (`agent-*.jsonl`) are counted apart: 285 files and 436 KB here, so folding
-them into the per-project split would have moved the file count without moving a megabyte.
+Subagent transcripts (`agent-*.jsonl`) next to the sessions are counted apart: 285 files and
+436 KB here. The ones inside a session's own `subagents/` and `workflows/` folders are not counted
+yet, so the total can fall short.
 
 ### `--dismiss` — empty the registry of what no longer runs
 
 The launcher registry (`~/.claude/warp-sessions/live/`) keeps one entry per session, and the ones
 whose process died stay there: those are the **orphans** the picker offers to resume. When you no
 longer want them offered, `--dismiss` archives every entry **whose process is gone** in one go,
-without touching a live one.
+without touching one whose process runs. An entry with no process written down counts as gone.
+With nothing live, plain `sereno` archives them on its own when none of the orphans can be resumed.
 
 ```bash
 sereno --dismiss
@@ -1003,8 +1019,9 @@ Until 1.30.2 this flag did nothing if you had a session open — see the CHANGEL
 
 ### `--stop` and `--stop-all` — stop live sessions from a script
 
-`--stop-all` stops every live session; `--stop <name>` stops one by its name. Both kill the tmux
-session and archive its registry entry — the same as marking and closing from the picker, but
+`--stop-all` closes every tmux session on the socket it watches (`claude-code` by default), whether
+or not Claude is running in it, with all its windows; `--stop <name>` stops one by its name. Both
+kill the tmux session and archive its registry entry — the same as marking and closing from the picker, but
 without opening it, for scripts and shortcuts. The name has to match exactly. Sessions that are
 not open in tmux are left alone, and the exit code is 1 if any you asked for was not stopped.
 
@@ -1091,13 +1108,14 @@ a desktop notification with `sereno --restore` and writes
 `<SERENO_RESTORE_DIR>/avisado-<boottime>`, so it notifies only once per boot. No eligible work
 means no notification. This mode exits with 0 except for usage errors.
 
-### 🎭 Try it without touching your data
+### 🎭 Try it with invented sessions
 
 ```bash
 sereno --demo          # or SERENO_DEMO=1 sereno
 ```
 
-Invented sessions, invented projects. It covers the picker, `--list`, `--now` and `--json`;
+Invented sessions, invented projects: it reads none of yours. The one thing it can write is the
+last destination you choose in the `c` or `r` box. It covers the picker, `--list`, `--now` and `--json`;
 `--disk`, `--hoy`, `--find` and `--restore` have no demo and say so. **Use this for anything you publish.** The detail panel
 shows real prompts and real replies, so a screenshot of a session manager is an unusually
 efficient way to leak a client's work — the first take of the GIF above went out with customer
@@ -1110,16 +1128,18 @@ names in it, which is why demo mode and a test that guards it both exist.
 sereno --hook
 ```
 
-Prints one line when something is running, and absolutely nothing when there isn't.
+Prints one line when something is running or the registry still holds sessions whose process died,
+and nothing otherwise.
 
 ---
 
 ## 💾 Where the data comes from
 
 Claude Code already writes everything, in `~/.claude/projects/<project>/<uuid>.jsonl`: one line
-of JSON per event, appended as the session runs. `sereno` reads the **last 80 lines** of at most
-40 of those files and derives everything from them. Nothing else exists — no config file, no
-daemon, no index, no telemetry, no API call. Install it and it already knows about every session
+of JSON per event, appended as the session runs. `sereno` takes the state from the **last 80
+lines** of at most 40 of those files. The picker also reads each listed file in full, a slice at a
+time, for the spend and the peak, and `--find` and `--usage` read whole files too. Nothing else
+exists — no config file, no daemon, no index, no telemetry, no API call. Install it and it already knows about every session
 you have ever run.
 
 | what it reads | what it gets out of it |
@@ -1148,16 +1168,16 @@ separate program. How much of the 5-hour and weekly windows you have burned is k
 Anthropic, and asking costs a connection — which `sereno` does not make and, thanks to
 `tests/test_sin_red.py`, cannot. So `sereno-cuota` asks and writes `~/.sereno/cuota.json`, and
 `sereno` reads that file like any other, without ever learning where it came from. Run it or don't:
-with no file there is no cell in the header, the three `quota_*` fields of `--json` are `null`, and
-nothing else changes. It borrows the OAuth token Claude Code already keeps in your keychain and does
-nothing else with it — it never refreshes it, never writes it back, never prints it — and when the
+with no file there is no cell in the header, the three `quota_*` fields of `--json` are `null`,
+`--watch` has no quota alert, and nothing else changes. It borrows the OAuth token Claude Code already keeps in your keychain (macOS
+only for now) and does nothing else with it — it never refreshes it, never writes it back, never prints it — and when the
 token has expired you get the last good reading, **with its age** once it is more than 15 minutes old,
 rather than a zero, which would read as "you have used nothing".
 
 Codex, Gemini and Antigravity come from their own history directories and reopen with their own
 `resume` command. **Kilo Code** is the odd one out: it is a fork of opencode and keeps every
 session of every project in a single SQLite database (`~/.local/share/kilo/kilo.db`, or
-`$XDG_DATA_HOME`), which `sereno` opens **read-only**. The project, the branch and the title come
+`$XDG_DATA_HOME`), which `sereno` opens **read-only** (SQLite may create its `-shm` and `-wal` files next to it). The project, the branch and the title come
 out of one query instead of forty file reads — and the session's weight is not shown at all,
 because that file belongs to every project at once and its size would say nothing about one
 session. None of them are live processes, so `sereno` refuses to "close" them rather than
@@ -1234,7 +1254,8 @@ different suit. The script `cd`s to the session's directory (and **aborts** if i
 than carrying on in `~`), unsets `TMUX` (reattaching is `tmux attach`, which inside tmux refuses
 with *sessions should be nested with care*), and **deletes itself before the exec** — a deleted
 file is still readable through the descriptor `sh` already holds, so the rest runs anyway and the
-briefing does not stay on disk. If the window never opens, the script does stay. It lives in
+briefing does not stay on disk. If the window never opens, or the directory is gone, the script
+does stay. It lives in
 `~/.sereno/lanzar`, `0700`, not in `/tmp`.
 
 </details>
@@ -1244,17 +1265,24 @@ briefing does not stay on disk. If the window never opens, the script does stay.
 ## 📊 What it does, and what it deliberately doesn't
 
 Almost everything else in this space **launches and orchestrates** sessions: it starts the agents,
-so it knows about them because it made them. `sereno` starts nothing. It reads what the CLIs
-already wrote, which is why it sees sessions you opened last month, from a terminal it has never
-heard of, on a machine you're SSH'd into.
+so it knows about them because it made them. `sereno` reads what the CLIs already wrote, which is
+why it sees sessions you opened last month, from a terminal it has never heard of, on a machine
+you're SSH'd into. It starts an agent only when you tell it to: opening or reopening a session
+(`ENTER`, `r`), handing one over to another CLI (`c`), or `--restore`.
+
+**What it knows depends on the CLI.** Every Claude Code row says whether the session is writing, in
+a command or waiting on you; for Kilo Code, only the one under the cursor. A running Codex shows up
+under the Claude session that launched it, with its model and elapsed time but not its state. The
+rest, Gemini and Antigravity included, is a list of past sessions to reopen.
 
 **It will never:**
 
-- **launch or orchestrate agents.** That's the whole crowded half of this space, and the half
+- **launch agents on its own, or orchestrate them.** That's the whole crowded half of this space, and the half
   that has to own your workflow to work at all. Use one of those to spawn a fleet, then use this
   to see what the fleet is doing.
-- **write to a transcript, or to anything that belongs to a session.** It kills processes you
-  pick, and that's the only destructive thing in it.
+- **write to a transcript, or to anything that belongs to a session.** It closes the sessions you
+  pick, and that's the only destructive thing in it. `--stop-all` closes every tmux session on the
+  socket it watches (`claude-code` by default), whether or not Claude is running in it.
 - **open a connection.** `sereno` has no networking code at all, and a test in CI fails the build
   if any appears. What a handover passes to another agent is under *Privacy*.
 - **ask a model what it thinks.** Every state is composed in code from typed facts.
@@ -1267,7 +1295,7 @@ that no other single tool has all of them, and none in this form.
 | What sereno does | Where else you can get it | What you give up there |
 |:--|:--|:--|
 | Lists sessions across projects it didn't start | the native `claude --resume` picker; showagent; dashboards like claude-command-center | Claude-only (native); history only, nothing about what is alive right now (showagent); a desktop app or a server (dashboards) |
-| Shows Claude, Codex and Gemini in one list | showagent (a Go TUI); fleet runtimes like Orca (TypeScript) and herdr (Rust) | a history browser, not a live list (showagent); a desktop app or a daemon that runs the agents for you (Orca, herdr) |
+| Shows Claude, Codex and Gemini in one list, with live state for Claude | showagent (a Go TUI); fleet runtimes like Orca (TypeScript) and herdr (Rust) | a history browser, not a live list (showagent); a desktop app or a daemon that runs the agents for you (Orca, herdr) |
 | Hands a live session to another CLI | one-shot tools like handoff and session-migrate; showagent and specstory convert the transcript | a separate command, not your session list; a converted copy of the turns, not the CLI's own state |
 | Context left per row | claude-command-center ("live context left") | a non-OSI license, free for non-commercial use only |
 | Searches inside what was actually said | `--find`; wallfacer, ai-session-search | single-purpose tools, one job each |
@@ -1289,13 +1317,14 @@ datetime, pathlib, sqlite3, unicodedata, uuid, traceback` and `curses`. There is
 - **The agent you hand a session to.** `c` gives it the project, the title, the last tool calls, the
   last prompt, the last reply and the path of the transcript, with the request to read it. That
   agent works through its own provider, so all of that can end up there. `SERENO_RELEVO=seco`
-  leaves out the title, the prompt, the reply and the path.
+  leaves out the title, the prompt, the reply and the path. From Kilo Code, that path is its
+  database, which holds every session of every project.
 - **`sereno-cuota`**, installed next to it and only run if you run it. It asks Anthropic how much
   of your plan you have used, with Claude Code's own token. It sends no conversation text.
 
-The only external programs it ever runs are `ps` (memory and process ancestry), `tmux` (list and kill sessions, and
-open a window per session), `open` (hand a session to Warp), `osascript` (a Terminal.app window
-per session, and — under `--watch` — the desktop alert), `defaults` (read your macOS locale) and
+The only external programs it ever runs are `ps` (memory, process ancestry and command lines, of which it keeps only Claude's and Codex's), `tmux` (list and kill sessions, and
+open a window per session), `open` (hand a session to Warp or kitty), `osascript` (an iTerm2 or
+Terminal.app window per session, and — under `--watch` or `--restore --notify` — the desktop alert), `defaults` (read your macOS locale) and
 `notify-send` for that same alert off macOS. `--restore` adds `sysctl` (when the machine booted)
 and, if you have it, `cmux` (rebuild its workspaces; `SERENO_CMUX_BIN` says which one). `ENTER` without Warp hands your terminal to
 `/bin/sh`. No telemetry, no analytics, no
@@ -1303,8 +1332,9 @@ update check, nothing phoning home.
 
 **The command that reopens a session is run by your terminal, not by `sereno`** — Warp writes
 it into an *interactive* shell, where your aliases apply. So the CLI goes in as its absolute
-path (`shutil.which`), never as a bare name: an alias called `claude` cannot slip flags you
-never asked for into a session you reopened. It happened once, on the author's own machine, and
+path (`shutil.which`) whenever it is on your `PATH`: an alias called `claude` cannot slip flags
+you never asked for into a session you reopened. If it is not on your `PATH`, the bare name goes
+in and the alias would apply. It happened once, on the author's own machine, and
 the flag was `--allow-dangerously-skip-permissions`. The launch file said `claude --resume <id>`
 and `ps` said otherwise.
 
@@ -1327,7 +1357,7 @@ runs, and it's where to report anything exploitable.
 | | |
 |:--|:--|
 | **macOS** | works, and it's where it was built |
-| **Linux** | works — CI runs the real TUI in a pty on Ubuntu, and opens tabs by calling tmux for real, which is the only route there |
+| **Linux** | works — CI runs the real TUI in a pty on Ubuntu, and opens tabs by calling tmux for real, which is the only route there. `--restore` is macOS only for now |
 | **Windows** | no. `curses` isn't in the Python standard library there. **WSL is fine** |
 | **Python** | 3.8 or newer, no packages |
 | **Terminal** | any. Uses 256 colours when available, degrades cleanly when not |
@@ -1377,15 +1407,18 @@ socket it watches (`SERENO_TMUX_SOCK`, default `claude-code`). Everything else s
 
 <br>
 
-It reads the **tail** of at most 40 transcripts and caches by mtime — 4 ms for the live ones,
+For the list it reads the **tail** of at most 40 transcripts and caches by mtime — 4 ms for the live ones,
 16 ms for the full history, measured against 1.248 transcripts and 3,8 GB. It never writes to a
 transcript, and it never writes anything that belongs to a session.
 
-It does write four things of its own, all small and all yours to delete: its registry under
-`~/.claude/warp-sessions/` (`SERENO_REGISTRY`), a `preferencias.json` beside it remembering
-your sort order and where you last opened tabs, a launch file in `~/.warp/launch_configurations/`
-when you reopen with `ENTER` or `r`, and a throwaway shell script in `~/.sereno/lanzar/` when
-the tabs go to tmux or Terminal.app instead of Warp.
+It does write a few things of its own, all small and all yours to delete: its registry under
+`~/.claude/warp-sessions/` (`SERENO_REGISTRY`), a `preferencias.json` beside it remembering the
+last CLI you handed over to and where you last opened windows, launch files in
+`~/.warp/launch_configurations/` when you reopen, hand over or restore, a throwaway shell script
+in `~/.sereno/lanzar/` when the tabs go anywhere other than Warp, and a mark per boot in
+`~/.claude/restore/` if you use `--restore --notify`. `r` writes its Warp file even when the tabs
+go somewhere else, and `--restore` its script even with Warp. Those files hold session titles, and a title can be one of your first messages;
+after a handover, also the last prompt and the last reply.
 
 </details>
 
@@ -1396,12 +1429,17 @@ the tabs go to tmux or Terminal.app instead of Warp.
 
 ```bash
 brew uninstall sereno          # or: rm ~/.local/bin/sereno, if you installed the file
-rm -rf ~/.sereno               # the throwaway launch scripts
+rm -rf ~/.sereno               # the throwaway launch scripts and the last quota reading
 rm -rf ~/.claude/warp-sessions # its registry and your saved preferences
+find ~/.warp/launch_configurations -maxdepth 1 \( -name claude-restore.yaml -o -name claude-abrir.yaml \
+  -o -name claude-relevo.yaml -o -name 'sereno-restore-*.yaml' \) -delete
+find ~/.claude/restore -maxdepth 1 -name 'avisado-*' -delete
 ```
 
-The first line is enough to stop it running; the other two are only there because it would be
-dishonest to say it leaves nothing behind. It touches no dotfile of yours, and everything it
+The first line is enough to stop it running. The last two delete its Warp launch files and the
+marks of `--restore --notify`. The Warp files matter most: `claude-relevo.yaml` holds
+conversation text from your last handover. If you installed with `install.sh` or
+downloaded it yourself, delete `~/.local/bin/sereno-cuota` too. It touches no dotfile of yours, and everything it
 reads it leaves exactly as it found it.
 
 </details>
@@ -1410,8 +1448,8 @@ reads it leaves exactly as it found it.
 
 ## 🔧 Configuration
 
-There is no config file. Everything is an environment variable, so nothing about it survives
-you deleting the script.
+There is no config file to edit. Everything is an environment variable. The files sereno leaves
+are listed under *How do I uninstall it?*.
 
 | Variable | Default | |
 |:--|:--|:--|
@@ -1428,6 +1466,8 @@ you deleting the script.
 | `SERENO_TMUX_AUTO` | off | `1` to run the picker inside tmux, so handovers open in the same window |
 | `SERENO_KILO_DB` | found | the Kilo Code database to read |
 | `SERENO_TMUX_SOCK` | `claude-code` | which tmux socket to read |
+| `SERENO_DIR` | `~/.sereno` | where `sereno-cuota` leaves the quota |
+| `SERENO_CLAUDE_SESSIONS_DIR` | `~/.claude/sessions` | where Claude Code notes its live processes |
 | `SERENO_REGISTRY` | `~/.claude/warp-sessions` | where the optional launcher registry lives |
 | `SERENO_BIN` | `~/.local/bin` | where `install.sh` puts the file |
 | `SERENO_DEBUG` | off | `1` stops the picker swallowing a curses error. Use it if it
