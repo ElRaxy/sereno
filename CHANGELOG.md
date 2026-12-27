@@ -28,6 +28,8 @@
   último prompt y la última respuesta. README y SECURITY decían lo mismo y quedan corregidos.
 - `SERENO_RELEVO=seco` tampoco manda el título, que sin uno propio sale de un mensaje tuyo, ni la frase
   que decía al agente que la transcripción está en disco.
+- Los README y SECURITY dejan de prometer de más: qué arranca `sereno`, qué lee y qué deja en el disco, qué
+  puede salir en `--json`, qué cierra `--stop-all` y cómo borrarlo todo al desinstalar.
 - El briefing solo se escribe en `~/.warp/launch_configurations/` cuando el relevo se abre
   en Warp, y con permisos `0600`. Con tmux o Terminal.app quedaba ahí sin que nadie lo
   leyera; un `claude-relevo.yaml` de una versión anterior se puede borrar.
