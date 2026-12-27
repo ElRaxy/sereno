@@ -323,12 +323,11 @@ def main():
     #    invariante de otro sitio, no una proteccion suya.
     ns4 = carga(tmp / "lanzar4")
     ns4["subprocess"] = SinBinario
-    for arg in (None, "una-sesion"):
-        try:
-            ns4["tmux_kill"](arg) if arg else ns4["tmux_kill"]()
-        except Exception as e:
-            fallos.append(f"tmux_kill({arg!r}) revienta sin su binario: "
-                          f"{type(e).__name__}: {e}")
+    try:
+        if ns4["tmux_kill"]("una-sesion") is not False:
+            fallos.append("sin binario de tmux, tmux_kill dice haber cerrado la sesion")
+    except Exception as e:
+        fallos.append(f"tmux_kill revienta sin su binario: {type(e).__name__}: {e}")
 
     for f in fallos:
         print("FALLA:", f)

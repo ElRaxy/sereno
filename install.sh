@@ -44,7 +44,7 @@ if baja "$BASE/sereno-cuota" "$BIN/sereno-cuota"; then
   echo "sereno-cuota -> $BIN/sereno-cuota"
 else
   rm -f "$BIN/sereno-cuota"
-  echo "sereno-cuota: no se pudo bajar; sereno queda instalado y funciona sin el." >&2
+  echo "sereno-cuota: download failed. sereno is installed and works without it." >&2
 fi
 case ":$PATH:" in
   *":$BIN:"*) echo "Run: sereno" ;;

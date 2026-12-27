@@ -109,6 +109,22 @@ def main():
         if fuera:
             fallos.append(f"[{w}x{h}] el cuadro se sale: {fuera[:2]}")
 
+    # 6b. Y con muchas marcadas y poco alto se recortan los titulos, no lo que se entrega:
+    #     en 80x12 el cuadro ensenaba los destinos y ningun aviso, y `[1]` entregaba igual.
+    pintado = []
+    reales = {n: ns[n] for n in ("lineas_relevo", "ausentes_de_relevo", "lanzadores_disponibles",
+                                 "destinos_de_relevo")}
+    ns["lineas_relevo"] = lambda *a, **k: pintado.append(reales["lineas_relevo"](*a, **k)) or pintado[-1]
+    ns["ausentes_de_relevo"] = lambda destinos: [("gemini", "no instalado"), ("kilo", "sin comprobar")]
+    ns["lanzadores_disponibles"] = lambda: ["warp", "tmux"]
+    ns["destinos_de_relevo"] = lambda sel: ["codex", "claude"]
+    corre([ESPACIO] * 6 + [C, ord("z"), Q], 12, 80)
+    ns.update(reales)
+    visto = [t for t, _p in pintado[-1][:10]] if pintado else []
+    for aguja in ("sin sandbox ni permisos", "sin pedir permisos", "[k]", "en el disco"):
+        if not any(aguja in t for t in visto):
+            fallos.append(f"en 80x12 el cuadro no llega a decir {aguja!r}: {visto}")
+
     # 7. `w` rota el sitio donde se abren las ventanas, la misma pregunta que hace `r`.
     #    Solo aparece con dos o mas sitios; con uno, la tecla no hace nada y el cuadro
     #    no la ofrece. Los sitios se fijan aqui porque en el CI no hay ninguno.

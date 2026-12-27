@@ -169,7 +169,7 @@ def _(clave, **kw):
 def read_entry(path):
     data = {}
     try:
-        for line in path.read_text().splitlines():
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             if "=" not in line:
                 continue
             k, v = line.split("=", 1)
@@ -475,17 +475,22 @@ def tmux_list():
     return out
 
 
-def tmux_kill(name=None):
+def tmux_kill(name):
+    """Cierra esa sesion de tmux. True si tmux la cerro, False si no.
+
+    El `=` pide el nombre EXACTO: sin el, `-t my` vale para `my-branch` y se cerraba la
+    que nadie habia nombrado.
+    """
     # El `check=False` ignora el codigo de salida, pero NO protege de que el binario no
     # exista: eso es un `FileNotFoundError` que se lleva el programa por delante, y aqui
     # dentro de curses se lo lleva sin dejar rastro en la pantalla. Es el mismo fallo que
     # cazamos en las cuatro copias del `open` en 1.24-1.27; este era el ultimo que
     # quedaba, protegido solo por que sin tmux no hay filas que matar.
-    orden = ["kill-session", "-t", name] if name else ["kill-server"]
     try:
-        subprocess.run([TMUX_BIN, "-L", SOCK] + orden, check=False)
+        return subprocess.run([TMUX_BIN, "-L", SOCK, "kill-session", "-t", "=" + name],
+                              capture_output=True, check=False).returncode == 0
     except OSError:
-        pass
+        return False
 
 
 def meta_by_tmux(vivas=None):
@@ -524,7 +529,7 @@ def meta_by_tmux(vivas=None):
 #   "dir"   `rm -r <dir>`: se lleva por delante lo que cuelgue de ahi.
 #
 # El veredicto NO nace aqui. `hechos_colision()` constata y `nivel_colision()` compone,
-# que es la frontera que pide `.claude/rules/llm-decision-boundary.md`.
+# para que cada mitad se pueda probar sin la otra.
 
 # Cuanto atras cuenta un toque. Medido sobre 40 transcripts de esta maquina: las 80
 # lineas que `pulso()` ya lee abarcan entre 0,7 y 21 minutos segun lo hablador que sea
@@ -564,8 +569,8 @@ def raiz_repo(d):
     esto no necesita ninguno — es un `exists()` por nivel y una cache por carpeta.
 
     Distinguir repos importa mas de lo que parece. Medido el 2026-08-26 con dos
-    sesiones commiteando a la vez: una en `~/Desktop/VanguardIA` y otra en
-    `.../src/Anubis/seo-guardian`, que vive DENTRO pero es repo propio. Sin subir a
+    sesiones commiteando a la vez: una en un monorepo y otra en una carpeta de dentro
+    que es repo propio. Sin subir a
     buscar el `.git` las dos habrian figurado compartiendo indice.
     """
     if not d or DEMO:
@@ -1434,7 +1439,7 @@ def id_sesion(r):
     """El id de la sesion de CLAUDE, o "" si no consta.
 
     No es lo mismo que `r["name"]`, y confundirlos era el bug: `name` es la clave de la
-    fila —el nombre de la sesion de tmux (`cc-VanguardIA-90a6fb95`) en una viva, y el
+    fila —el nombre de la sesion de tmux (`cc-storefront-90a6fb95`) en una viva, y el
     uuid en una del historial—, asi que la misma etiqueta ensenaba dos cosas distintas
     y la de tmux no sirve para `claude --resume`.
 
@@ -1975,7 +1980,13 @@ def buscar(aguja, limite=200, todo=False):
     """[(fila, [(quien, fragmento)])] por sesion, de la mas reciente a la mas vieja."""
     if DEMO or not PROJECTS.is_dir():
         return []
-    a = aguja.lower().encode("utf-8", "replace")
+    # `bytes.lower()` solo baja las letras ASCII: con una tilde o una ene en la aguja,
+    # «Índice» seguia en mayuscula en el fichero y no casaba ni copiada tal cual. Ahi se
+    # compara texto; sin ellas se quedan los bytes, que es lo barato.
+    if aguja.isascii():
+        a, plano = aguja.lower().encode(), bytes.lower
+    else:
+        a, plano = aguja.lower(), lambda b: b.decode("utf-8", "replace").lower()
     cands, tirados = [], 0
     for p in PROJECTS.glob("*/*.jsonl"):
         if not _UUID.match(p.stem):
@@ -2024,11 +2035,11 @@ def buscar(aguja, limite=200, todo=False):
             crudo = p.read_bytes()
         except OSError:
             continue
-        if a not in crudo.lower():
+        if a not in plano(crudo):
             continue          # criba barata: descarta el 80% sin parsear un solo JSON
         aciertos = []
         for linea in crudo.split(b"\n"):
-            if a not in linea.lower():
+            if a not in plano(linea):
                 continue
             try:
                 j = json.loads(linea)
@@ -2137,6 +2148,8 @@ def lee_cuota():
     porque cuestan un `ps` o abrir cuarenta transcripts; esta no cuesta nada, y una cache
     aqui solo serviria para servir un numero viejo.
     """
+    if DEMO:
+        return {}
     try:
         d = json.loads(CUOTA.read_text())
         return d if isinstance(d, dict) else {}
@@ -2510,8 +2523,23 @@ def parse_sel(text, rows):
     return out or None
 
 
+def _sesion_propia():
+    """La sesion de `tmux -L {SOCK}` en la que corre este sereno, o ""."""
+    if not os.environ.get("TMUX", "").split(",")[0].endswith("/" + SOCK):
+        return ""
+    try:
+        return subprocess.run([TMUX_BIN, "-L", SOCK, "display-message", "-p", "-t",
+                               os.environ.get("TMUX_PANE", ""), "#{session_name}"],
+                              capture_output=True, text=True, check=False).stdout.strip()
+    except OSError:
+        return ""
+
+
 def stop_rows(rows, forget):
-    """Para las sesiones tmux dadas.
+    """Para las sesiones tmux dadas y devuelve cuantas paro.
+
+    Las que no estan en tmux se saltan: no hay proceso al que llegar, y ni archivarlas ni
+    contarlas es verdad mientras siguen corriendo en su terminal.
 
     forget=True archiva ademas su entrada del registro: sin eso la entrada
     sobrevive al kill (el wrapper hizo exec y no tiene trap que la borre) y la
@@ -2520,19 +2548,40 @@ def stop_rows(rows, forget):
     reanudar a mano con `claude --resume <id>`.
     """
     dest = ROOT / "closed" / time.strftime("%Y%m%d-%H%M%S") if forget else None
-    cerrados = []
-    for r in rows:
-        tmux_kill(r["name"])
+    cerrados, paradas = [], 0
+    # La sesion desde la que se lanza, la ultima: cerrarla se lleva este proceso por delante
+    # y las que faltaran se quedarian abiertas.
+    propia = _sesion_propia()
+    for r in sorted(rows, key=lambda r: r["name"] == propia):
+        if r.get("_sin_proceso"):
+            continue
+        if r["name"] == propia:
+            apunta_cerradas(cerrados)          # despues de la suya ya no queda quien lo haga
+            cerrados = []
+        # Si tmux no la cerro sigue ahi, o se fue sola y hay que poder reanudarla: en los
+        # dos casos, darla por cerrada la quitaria de la lista sin haberla parado.
+        if not tmux_kill(r["name"]):
+            continue
+        paradas += 1
         cerrados += _claves_de(r)
         f = (r.get("meta") or {}).get("_file")
         if forget and f:
-            dest.mkdir(parents=True, exist_ok=True)
-            try:
+            try:                       # sin permiso de escritura se siguen parando las demas
+                dest.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(f), str(dest / f.name))
             except OSError:
                 pass
     apunta_cerradas(cerrados)
-    return len(rows)
+    return paradas
+
+
+def dice_paradas(n, pedidas, hecho):
+    """Imprime `hecho` si paro alguna y cuantas no. Devuelve el codigo de salida."""
+    if n or not pedidas:
+        print(hecho)
+    if n < pedidas:
+        print(_("{n} not open in tmux: nothing to stop there.", n=pedidas - n))
+    return 0 if n == pedidas else 1
 
 
 # Lo que se acaba de cerrar, para que no vuelva por la puerta del disco.
@@ -3139,6 +3188,10 @@ def _escribe_config(nombre, pestanas):
         else:
             lineas.append(f"            - exec: {cmd}")
     ruta = LAUNCH / f"{nombre}.yaml"
+    # 0600 antes de escribir: el de un relevo lleva dentro lo ultimo que se dijo. El
+    # `chmod` es por los que ya existian, que `touch` no les cambia el modo.
+    ruta.touch(mode=0o600)
+    ruta.chmod(0o600)
     ruta.write_text("\n".join(lineas) + "\n")
     return ruta
 
@@ -3172,10 +3225,10 @@ def pestanas_de(rows, modelo=None):
 # `codex [OPTIONS] [PROMPT]` -- "Optional user prompt to start the session", verificado
 # contra `codex --help` el 2026-08-28. Anadir otro es una linea AQUI, pero antes hay que
 # comprobar en su `--help` como se le pasa un prompt inicial y que abra sesion
-# INTERACTIVA: `gemini` no esta instalado en esta maquina, asi que no se pone a ojo.
+# INTERACTIVA: no se pone a ojo.
 # El relevo arranca el destino en Bypass Permissions POR DEFECTO. Es una accion
-# explicita de Alex —marca sesiones y pulsa `c`—, no un agente autonomo suelto: el
-# receptor debe seguir el trabajo sin frenar en cada permiso. El flag va EXPLICITO
+# explicita de quien marca sesiones y pulsa `c`, no un agente autonomo suelto: el
+# receptor debe seguir el trabajo sin frenar en cada permiso, y el cuadro lo avisa. El flag va EXPLICITO
 # aqui, no por un alias del `.zshrc` (justo lo que reviento el 2026-09-01), y despues
 # de la ruta del binario para que siga siendo el primer token (test_binario_no_alias).
 # Flags verificados contra `--help` el 2026-09-03:
@@ -3195,6 +3248,14 @@ ARNESES = {
     # se leen sus conversaciones para reanudarlas.
     "gemini": lambda prompt, modelo=None: shlex.quote(bin_cli("gemini")) + _modelo_seg("gemini", modelo) + " -i " + shlex.quote(prompt),
 }
+
+# Lo que se quita en cada destino, para que el cuadro lo diga ANTES de elegirlo: quien
+# pulsa `[1]` esta soltando un agente que no va a preguntar. Una entrada por cada orden
+# de arriba que lleve su flag; `test_cuadros_de_eleccion.py` comprueba que cuadran.
+def _sin_frenos(arnes):
+    return {"codex": _("no sandbox, no approvals"),
+            "claude": _("no permission prompts")}.get(arnes)
+
 
 # El CLI del que sale una fila. `fuente` tiene cinco valores y dos son el mismo arnes:
 # "historial" es Claude Code parado, no otro programa.
@@ -3237,12 +3298,14 @@ def briefing(r, con_conversacion=False):
     d = detalles(r)
     cwd = d.get("cwd") or (r.get("meta") or {}).get("cwd") or ""
     origen = NOMBRE_CLI.get(cli_de(r), cli_de(r))
+    seco = _env("RELEVO") == "seco"
+    # Ni la frase que manda a leerlo todo ni el titulo: sin uno propio sale de un mensaje.
     lineas = [_("You are taking over a {c} session and continuing its work — you ARE this "
                 "session now, so pick up where it left off instead of starting over. What "
-                "follows is where it was; its full transcript is on disk if you need more.",
-                c=origen), ""]
+                "follows is where it was.", c=origen)
+              + ("" if seco else " " + _("Its full transcript is on disk if you need more.")), ""]
     campos = [(_("project"), cwd), (_("branch"), d.get("gitBranch") or ""),
-              (_("title"), r.get("title_full") or r.get("title") or ""),
+              (_("title"), "" if seco else r.get("title_full") or r.get("title") or ""),
               (_("state"), ESTADO_LARGO(estado_estable(r)))]
     lineas += ["  %s: %s" % (k, v) for k, v in campos if v]
     ruta = (d.get("ruta") or [])[-6:]
@@ -3251,7 +3314,7 @@ def briefing(r, con_conversacion=False):
         for e in ruta:
             glifo, _par, dur, res = linea_ruta(e, 100)
             lineas.append("    %s %s  %s" % (glifo, dur, res))
-    if _env("RELEVO") != "seco":
+    if not seco:
         tope = 4000 if con_conversacion else 1000
         for etiq, txt in ((_("last thing asked of it"), d.get("lastPrompt")),
                           (_("last thing it said"), d.get("resp"))):
@@ -3297,7 +3360,9 @@ def pestanas_de_relevo(rows, arnes, con_conversacion=False, modelo=None):
         if not _dir_util(cwd):
             sin_sitio_.append(r)
             continue
-        titulo = "%s \u2192 %s" % (r.get("title") or r.get("name") or "", arnes)
+        # Con `seco` tampoco aqui: el nombre de la pestana se queda en el fichero de Warp.
+        titulo = "%s \u2192 %s" % (pathlib.Path(cwd).name if _env("RELEVO") == "seco"
+                               else r.get("title") or r.get("name") or "", arnes)
         pestanas.append((titulo, compone(briefing(r, con_conversacion), modelo), cwd))
     return pestanas, sin_sitio_, mismo_
 
@@ -3426,7 +3491,7 @@ def destinos_de_relevo(sel):
 
 
 def lineas_relevo(sel, destinos, con_conv, ancho, tope=5, donde=None, hay_donde=(),
-                  modelo=None, hay_modelo=()):
+                  modelo=None, hay_modelo=(), con_ausentes=True):
     """[(texto, par_de_color)] del cuadro que pregunta a donde va el relevo.
 
     Compositor puro y aparte del pintado, por lo mismo que `lineas_now`: el cuadro tiene
@@ -3443,19 +3508,27 @@ def lineas_relevo(sel, destinos, con_conv, ancho, tope=5, donde=None, hay_donde=
         out.append(("  " + _("and {n} more", n=len(sel) - tope), 4))
     out.append(("", 0))
     out.append(("   ".join("[%d] %s" % (i + 1, a) for i, a in enumerate(destinos)), 7))
+    for a in destinos:
+        if _sin_frenos(a):
+            out.append(("    %s \u2014 %s" % (a, _sin_frenos(a)), 2))
     # Los que no se pueden ofrecer, dichos y no escondidos: sin esto, quien tenga solo
     # Codex instalado no llega a saber que esto va con mas CLIs. Cada uno con SU motivo,
     # que no es el mismo — uno se arregla instalandolo y el otro no.
     porque = {}
-    for nombre, motivo in ausentes_de_relevo(destinos):
+    for nombre, motivo in ausentes_de_relevo(destinos) if con_ausentes else ():
         porque.setdefault(motivo, []).append(nombre)
     for motivo, nombres in porque.items():
         out.append(("    %s \u2014 %s" % (", ".join(nombres), motivo), 4))
     # El toggle esta AQUI y no solo en una variable de entorno: `SERENO_RELEVO=completo`
     # existe desde que existe el relevo y no lo descubre nadie que no lea el README.
-    out.append(("[k] " + _("include the conversation: {v}",
-                           v=_("yes") if con_conv else _("no")), 7 if con_conv else 4))
-    if con_conv:
+    # Y dice lo que va de verdad: apagado no es "nada", es el ultimo intercambio recortado.
+    seco = _env("RELEVO") == "seco"
+    que = (_("left out: title, last prompt, reply and transcript path") if seco else
+           _("long extract of the last prompt and reply, plus the transcript path") if con_conv
+           else _("short extract of the last prompt and reply, plus the transcript path"))
+    out.append(("[k] " + que,
+                7 if con_conv and not seco else 4))
+    if donde == "warp" and not seco:
         out.append(("    " + _("it is written to Warp's config, on disk"), 2))
     # El modelo con el que arranca la sesion nueva. "por defecto" = no pasar flag, el
     # comportamiento conservador. Solo cuando hay entre que elegir —catalogo Y un destino
@@ -3495,8 +3568,11 @@ def relevo(sel, arnes=None, con_conversacion=None, lanzador=None, modelo=None):
         if mismo_ and not sin_sitio_:
             return None, _("Those are already {c} sessions.", c=arnes)
         return None, _("None of those has a directory to go back to.")
-    _escribe_config(RELEVO_CONFIG, pestanas)
-    _cual, hechas = abre_varias(pestanas, RELEVO_CONFIG, lanzador)
+    cual = lanzador or lanzador_disponible()
+    if cual == "warp":
+        # El YAML se queda en el disco y lleva el briefing dentro: solo si alguien lo lee.
+        _escribe_config(RELEVO_CONFIG, pestanas)
+    _cual, hechas = abre_varias(pestanas, RELEVO_CONFIG, cual)
     if not hechas:
         return None, _("Nothing here can open several at once: "
                        "no Warp, no tmux around, no Terminal.app.")
@@ -3508,7 +3584,7 @@ def relevo(sel, arnes=None, con_conversacion=None, lanzador=None, modelo=None):
     return arnes, aviso
 
 
-def reanuda(pestanas, config, archivar):
+def reanuda(pestanas, config, archivar, donde=None):
     """Abre estas pestanas y archiva `archivar` SOLO si alguna se abrio. (cual, cuantas).
 
     Vive aqui fuera porque la usan las DOS rutas que reanudan huerfanas —el selector y la
@@ -3520,8 +3596,10 @@ def reanuda(pestanas, config, archivar):
     Archivar es decir "esta ya esta resuelta", y a partir de ahi la lista no la vuelve a
     ofrecer. Sin abrir, archivar es perderla.
     """
-    cual, hechas = abre_varias(pestanas, config)
-    if hechas:
+    cual, hechas = abre_varias(pestanas, config, donde)
+    # Todas o ninguna: el abridor dice cuantas abrio y no cuales, y archivar la que fallo
+    # es perderla. Una reabierta que se vuelva a ofrecer se descarta.
+    if hechas and hechas == len(pestanas):
         archive(archivar, "restored")
     return cual, hechas
 
@@ -5718,9 +5796,15 @@ def _pide_relevo(sel, destinos, con_conv, donde, hay_donde, h, w, curses, C,
     modelo = None
     elegido = None
     while elegido is None:
-        lin = lineas_relevo(sel, destinos, con_conv, min(70, w - 8),
-                            donde=donde, hay_donde=hay_donde,
-                            modelo=modelo, hay_modelo=hay_modelo)
+        # Si no cabe se recortan los titulos, que van arriba, y luego los CLI que faltan: lo
+        # demas es que se entrega y con que permisos, y curses no avisa de lo que corta.
+        for tope, faltan in ((5, True), (4, True), (3, True), (2, True), (1, True), (1, False)):
+            lin = lineas_relevo(sel, destinos, con_conv, min(70, w - 8), tope=tope,
+                                con_ausentes=faltan,
+                                donde=donde, hay_donde=hay_donde,
+                                modelo=modelo, hay_modelo=hay_modelo)
+            if len(lin) <= h - 2:
+                break
         alto_r = min(len(lin) + 2, h)
         ancho_r = min(max(ancho(t) for t, _p in lin) + 6, w)
         win = curses.newwin(alto_r, ancho_r, max(0, (h - alto_r) // 2),
@@ -7073,14 +7157,15 @@ def describe(e):
     return line
 
 
-def write_launch_config(items):
+def write_launch_config(items, modelo=None):
     """Las huerfanas son entradas del registro, no filas de la lista: no tienen `meta`
     ni pasan por `_comando_de()`, asi que su comando se compone aqui. El YAML, no."""
     pestanas = []
     for e in items:
         flags = e.get("resume_flags__list") or []
         cmd = " ".join([shlex.quote(bin_cli("claude")), "--resume", e["id"]]
-                       + [shlex.quote(f) for f in flags])
+                       + [shlex.quote(f) for f in flags + _con_modelo("claude", modelo)]
+                       + (["--fork-session"] if modelo else []))
         pestanas.append((label(e), cmd, e["cwd"]))
     return _escribe_config(CONFIG_NAME, pestanas), pestanas
 
@@ -7200,13 +7285,19 @@ def _T():
         "{n} are already {c}": "{n} ya son de {c}",
         "Hand over {n} session to:": "Entregar {n} sesi\u00f3n a:",
         "Hand over {n} sessions to:": "Entregar {n} sesiones a:",
-        "include the conversation: {v}": "incluir la conversaci\u00f3n: {v}",
+        "short extract of the last prompt and reply, plus the transcript path":
+            "extracto corto del \u00faltimo prompt y respuesta, y la ruta del transcript",
+        "long extract of the last prompt and reply, plus the transcript path":
+            "extracto largo del \u00faltimo prompt y respuesta, y la ruta del transcript",
+        "left out: title, last prompt, reply and transcript path":
+            "fuera: t\u00edtulo, \u00faltimo prompt, respuesta y ruta del transcript",
+        "no sandbox, no approvals":
+            "sin sandbox ni permisos",
+        "no permission prompts": "sin pedir permisos",
         "model: {v}": "modelo: {v}",
         "default": "por defecto",
-        "yes": "s\u00ed",
-        "no": "no",
         "it is written to Warp's config, on disk":
-            "queda escrita en la config de Warp, en el disco",
+            "queda escrito en la config de Warp, en el disco",
         "[1-9] hand over    [any other key] cancel":
             "[1-9] entregar    [otra tecla] cancelar",
         "Cancelled, nothing was handed over.": "Cancelado, no se ha entregado nada.",
@@ -7241,10 +7332,12 @@ def _T():
         "Those are already {c} sessions.": "Esas ya son sesiones de {c}.",
         "You are taking over a {c} session and continuing its work \u2014 you ARE this "
         "session now, so pick up where it left off instead of starting over. What "
-        "follows is where it was; its full transcript is on disk if you need more.":
+        "follows is where it was.":
             "Est\u00e1s relevando a una sesi\u00f3n de {c} y contin\u00faas su trabajo \u2014 ERES t\u00fa esa "
             "sesi\u00f3n ahora, as\u00ed que sigue donde la dej\u00f3 en vez de empezar de cero. Lo que "
-            "viene es d\u00f3nde iba; su transcripci\u00f3n completa est\u00e1 en disco si necesitas m\u00e1s.",
+            "viene es d\u00f3nde iba.",
+        "Its full transcript is on disk if you need more.":
+            "Su transcripci\u00f3n completa est\u00e1 en disco si necesitas m\u00e1s.",
         "its full transcript is here \u2014 read it for the whole story before you keep going:":
             "su transcripci\u00f3n completa est\u00e1 aqu\u00ed \u2014 l\u00e9ela para tener toda la historia "
             "antes de seguir:",
@@ -7385,6 +7478,12 @@ def _T():
         "Sessions that died": "Sesiones que murieron",
         "Stopped {n} sessions.": "Paradas {n} sesiones.",
         "Stopped {s}.": "Parada {s}.",
+        "{f} reads your real history: it has no demo.":
+            "{f} lee tu historial de verdad: no tiene demo.",
+        "No session called {s} is open in tmux.":
+            "No hay ninguna sesi\u00f3n abierta en tmux que se llame {s}.",
+        "{n} not open in tmux: nothing to stop there.":
+            "{n} fuera de tmux: ah\u00ed no hay nada que parar.",
         "--stop needs a session name.": "--stop necesita el nombre de una sesión.",
         "They all already have a tab open.": "Todas están ya abiertas en una pestaña.",
         "[in a tab]": "[en una pestaña]",
@@ -7543,7 +7642,7 @@ def _T():
         "relay": "relevar",
         "{n} resumable session(s):": "{n} sesión(es) reanudables:",
         "{n} running something right now": "{n} ejecutando ahora mismo",
-        "{n} session(s) closed. Their history is still on disk: `claude-sessions --list` won't list them again, but `claude --resume <id>` brings them back.": "{n} sesión(es) cerradas. Su historial sigue en disco: `claude-sessions --list` no las volverá a listar, pero `claude --resume <id>` las recupera.",
+        "{n} session(s) closed. Their history is still on disk: `{p} --list` won't list them again, but `claude --resume <id>` brings them back.": "{n} sesión(es) cerradas. Su historial sigue en disco: `{p} --list` no las volverá a listar, pero `claude --resume <id>` las recupera.",
         "{n} working": "{n} trabajando",
         "{t} ago": "hace {t}",
         "{t} on the same tool: it may be stuck": "lleva {t} en la misma herramienta: puede estar colgada",
@@ -7624,7 +7723,7 @@ def peso_historial(tope=20):
     n = n_sub = n_tirar = 0
     bytes_tot = bytes_sub = bytes_sin_sitio = bytes_tirar = 0
     n_sin_sitio = 0
-    for d in sorted(PROJECTS.iterdir()) if PROJECTS.is_dir() else ():
+    for d in sorted(PROJECTS.iterdir()) if PROJECTS.is_dir() and not DEMO else ():
         if not d.is_dir():
             continue
         for jl in d.glob("*.jsonl"):
@@ -7858,8 +7957,7 @@ def corte_jornada(ahora=None):
 def jornada(corte=None, ahora=None):
     """Hechos de lo tocado desde que empezo el dia. Observa; no juzga y no formatea.
 
-    Igual que `peso_historial`, y por lo mismo (`.claude/rules/llm-decision-boundary`):
-    aqui solo salen cifras y enums, y quien decide que pintar es `cmd_hoy`. El filtro por
+    Igual que `peso_historial`: aqui solo salen cifras y enums, y quien decide que pintar es `cmd_hoy`. El filtro por
     mtime va ANTES de abrir nada: de 877 transcripts, un dia normal toca menos de veinte,
     y leer la cola de los otros 857 para tirarla seria el barrido que `sesiones_de_disco`
     ya evita.
@@ -8118,9 +8216,8 @@ def flags_desconocidos(argv):
 
 def arranque_restore():
     """El corte es el arranque del kernel, nunca la hora de abrir sereno."""
-    orden = ["sysctl", "-n", "kern.boottime"]
     try:
-        r = subprocess.run(orden, capture_output=True, text=True, timeout=5)
+        r = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True, timeout=5)
         m = re.search(r"\bsec\s*=\s*(\d+)", r.stdout)
         return int(m.group(1)) if r.returncode == 0 and m else None
     except (OSError, subprocess.TimeoutExpired):
@@ -8621,6 +8718,13 @@ def main():
         global USO
         USO = True
         argv = [a for a in argv if a != "--usage"]
+    if DEMO:
+        # Estas leen el historial de verdad y no tienen version inventada. Se dice: un
+        # "no hay nada" en la demo parece que la orden no funciona.
+        for f in ("--disk", "--hoy", "--today", "--find", "--restore", "--restaurar"):
+            if f in argv:
+                print(_("{f} reads your real history: it has no demo.", f=f))
+                return 2
     for malo in flags_desconocidos(argv):
         cerca = _parecido(malo)
         print(_("unknown option: {f}", f=malo)
@@ -8739,20 +8843,18 @@ def main():
         if not rows:
             print(_("No sessions running."))
             return 0
-        tmux_kill()
-        # Tambien por aqui: parar sin apuntarlo las devuelve desde el disco, y estas
-        # dos rutas no pasan por `stop_rows`.
-        apunta_cerradas([c for r in rows for c in _claves_de(r)])
-        print(_("Stopped {n} sessions.", n=len(rows)))
-        return 0
+        n = stop_rows(rows, forget=True)
+        return dice_paradas(n, len(rows), _("Stopped {n} sessions.", n=n))
     if "--stop" in argv:
         try:
             name = argv[argv.index("--stop") + 1]
         except IndexError:
             print(_("--stop needs a session name."))
             return 2
-        tmux_kill(name)
-        apunta_cerradas([c for r in rows if r["name"] == name for c in _claves_de(r)])
+        n = stop_rows([r for r in rows if r["name"] == name], forget=True)
+        if not n:
+            print(_("No session called {s} is open in tmux.", s=name))
+            return 1
         print(_("Stopped {s}.", s=name))
         return 0
     for flag, forget in (("--close-sel", True), ("--stop-sel", False)):
@@ -8767,9 +8869,9 @@ def main():
                 print(_("I don't understand that selection: {e}", e=expr))
                 return 2
             n = stop_rows([rows[i] for i in idx], forget)
-            print(_("{n} stopped and archived.", n=n) if forget
-                  else _("{n} stopped.", n=n))
-            return 0
+            return dice_paradas(n, len(idx),
+                                _("{n} stopped and archived.", n=n) if forget
+                                else _("{n} stopped.", n=n))
 
     # ── sesiones vivas en tmux: siguen corriendo con Warp cerrado ──
     if rows:
@@ -8845,8 +8947,8 @@ def main():
             return reopen(sel)
         n = stop_rows(sel, forget=True)
         print("\n" + _("{n} session(s) closed. Their history is still on disk:"
-                        " `claude-sessions --list` won't list them again, but"
-                        " `claude --resume <id>` brings them back.", n=n))
+                        " `{p} --list` won't list them again, but"
+                        " `claude --resume <id>` brings them back.", n=n, p=PROG))
         return 0
 
     # ── sin tmux vivo: quedan las que murieron de verdad (o son pre-tmux) ──
@@ -8911,22 +9013,40 @@ def main():
     if "--yes" not in argv and sys.stdin.isatty():
         # Mismo selector que para las vivas: marcar = quitarlas de en medio,
         # r = reanudarlas. Un apagon deja aqui una lista larga y no todas interesan.
-        def ejecutar_h(verbo, sel):
-            elegidas = [r["meta"] for r in sel]
+        # Los mismos cuatro parametros que `ejecutar`: `r` pregunta donde y con que modelo
+        # y se los pasa a los dos. Con dos, reabrir una huerfana tumbaba el selector.
+        def ejecutar_h(verbo, sel, donde=None, modelo=None):
+            # Con TAB entran tambien las del historial y las de otros CLI, que no son
+            # entradas del registro: ni tienen fichero que archivar ni se abren igual.
+            elegidas = [r["meta"] for r in sel if r["meta"].get("_file")]
             if verbo == "close":
                 archive(elegidas, "dismissed")
                 aviso = _("{n} discarded: they will not be offered again.", n=len(elegidas))
             else:
-                _path, pestanas = write_launch_config(elegidas)
+                # Sin directorio al que volver la ventana se abre y el guion aborta: contaria
+                # como reanudada y se archivaria. Se queda en la lista y se dice.
+                sin_sitio_ = [e for e in elegidas if not _dir_util(e.get("cwd"))]
+                elegidas = [e for e in elegidas if _dir_util(e.get("cwd"))]
+                _path, pestanas = write_launch_config(elegidas, modelo)
+                otras, _sf = pestanas_de([r for r in sel if not r["meta"].get("_file")], modelo)
+                if otras:
+                    pestanas += otras
+                    _escribe_config(CONFIG_NAME, pestanas)
                 # Se archiva DESPUES de abrir, y solo si se abrio. Al reves —como estaba—
                 # un `open` que falla dejaba las huerfanas marcadas como restauradas: no
                 # se abrian y ademas dejaban de ofrecerse, que es perderlas.
-                cual, hechas = reanuda(pestanas, CONFIG_NAME, elegidas)
+                if not pestanas:
+                    return (_("{n} have nowhere to go back to", n=len(sin_sitio_)),
+                            [fila_de_huerfana(e) for e in orphans()
+                             if e.get("id") and e.get("_transcript")])
+                cual, hechas = reanuda(pestanas, CONFIG_NAME, elegidas, donde)
                 if hechas:
                     aviso = _("{n} resumed with {v}", n=hechas, v=cual)
                 else:
                     aviso = _("Nothing here can open several at once: "
                               "no Warp, no tmux around, no Terminal.app.")
+                if sin_sitio_:
+                    aviso += " \u00b7 " + _("{n} have nowhere to go back to", n=len(sin_sitio_))
             quedan = [e for e in orphans() if e.get("id") and e.get("_transcript")]
             return aviso, [fila_de_huerfana(e) for e in quedan]
 

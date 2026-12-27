@@ -62,6 +62,12 @@ def main():
         for aguja, que in ((SECRETO_P, "el ultimo prompt"), (SECRETO_R, "la respuesta")):
             if aguja in seco:
                 fallos.append(f"con SERENO_RELEVO=seco el briefing sigue llevando {que}")
+        # Sin titulo propio, el titulo ES uno de los primeros mensajes. Y mandar a leer el
+        # transcript entero, aunque sea sin la ruta, es dar lo que se acaba de quitar.
+        if "una sesion" not in base or "transcri" not in base:
+            fallos.append("el briefing por defecto ya no lleva el titulo o el transcript")
+        if "una sesion" in seco or "transcri" in seco:
+            fallos.append(f"con SERENO_RELEVO=seco sigue el titulo o el transcript: {seco!r}")
         if "main" not in seco or str(vivo) not in seco:
             fallos.append("SERENO_RELEVO=seco se lleva por delante tambien los hechos")
 
@@ -138,6 +144,32 @@ def main():
                 j += 1
             if "\n".join(cuerpo).rstrip("\n") != orden:
                 fallos.append("el bloque literal no devuelve la orden tal cual")
+
+        # 5b. Ese fichero lleva lo ultimo que se dijo, asi que solo lo lee su dueno
+        #     —tambien si ya existia con otro modo— y solo se escribe para Warp, que es
+        #     el unico que lo abre. Con tmux se quedaba en el disco sin que nadie lo leyera.
+        ruta.chmod(0o644)
+        ns["_escribe_config"]("prueba", [("t", orden, str(vivo))])
+        if ruta.stat().st_mode & 0o077:
+            fallos.append(f"la config de Warp la leen otros: {oct(ruta.stat().st_mode)}")
+        real_abre, real_arneses = ns["abre_varias"], ns["arneses_disponibles"]
+        ns["abre_varias"] = lambda pest, config, cual=None: (cual, len(pest))
+        ns["arneses_disponibles"] = lambda: ["codex", "claude"]
+        yaml = pathlib.Path(tmp) / (ns["RELEVO_CONFIG"] + ".yaml")
+        for sitio, espera in (("tmux", False), ("warp", True)):
+            ns["relevo"]([fila(vivo)], "codex", lanzador=sitio)
+            if yaml.exists() != espera:
+                fallos.append(f"relevo por {sitio}: config de Warp en disco "
+                              f"{yaml.exists()}, se esperaba {espera}")
+        # Con `seco` el titulo tampoco se queda ahi, ni como nombre de la pestana.
+        if "una sesion" not in yaml.read_text():
+            fallos.append("la config de Warp ya no lleva el titulo: el caso de abajo no prueba nada")
+        os.environ["SERENO_RELEVO"] = "seco"
+        ns["relevo"]([fila(vivo)], "codex", lanzador="warp")
+        os.environ.pop("SERENO_RELEVO", None)
+        if "una sesion" in yaml.read_text():
+            fallos.append("con SERENO_RELEVO=seco el titulo se queda en la config de Warp")
+        ns["abre_varias"], ns["arneses_disponibles"] = real_abre, real_arneses
 
         # 6. Solo se ofrece lo que existe en el PATH.
         for nombre in ns["arneses_disponibles"]():

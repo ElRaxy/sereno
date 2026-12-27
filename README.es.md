@@ -365,6 +365,12 @@ llevas gastado del plan y escribe `~/.sereno/cuota.json`, que `sereno` lee como 
 otro fichero. Es un programa aparte a propósito —`sereno` no hace red y ese sí— y no estás
 obligado a ejecutarlo nunca: sin él simplemente no hay celda de cuota.
 
+> **Esta página describe `main`.** Homebrew y Releases te dan la 1.43.0, que no tiene lo que el
+> [registro de cambios](CHANGELOG.md) apunta en *Unreleased*: `--restore`, las filas de los Codex
+> en marcha y los arreglos de `--stop`, `--find` y el relevo. En la 1.43.0 `--stop my` también
+> cierra `my-branch`, y el cuadro del relevo no dice que Codex y Claude arrancan sin pedir permiso.
+> *La de una línea* y *Con git* te dan `main`.
+
 **Con Homebrew**
 
 ```bash
@@ -383,19 +389,16 @@ curl -fsSL https://raw.githubusercontent.com/ElRaxy/sereno/main/install.sh | sh
 **Desde la página de Releases, sin meter un script en la shell**
 
 Si prefieres no pasar un script de internet por `sh` —y como costumbre, mejor no—, entra en
-[**Releases**](https://github.com/ElRaxy/sereno/releases/latest), descarga el fichero `sereno`
-desde el navegador y luego:
+[**Releases**](https://github.com/ElRaxy/sereno/releases/latest) y descarga desde el navegador
+`sereno` y `SHA256SUMS`. Comprueba que lo que has descargado es lo que publiqué y luego ponlo en su
+sitio:
 
 ```bash
-chmod +x ~/Downloads/sereno && mv ~/Downloads/sereno ~/.local/bin/
+cd ~/Downloads && shasum -a 256 --ignore-missing -c SHA256SUMS &&
+  mkdir -p ~/.local/bin && chmod +x sereno && mv sereno ~/.local/bin/
 ```
 
-Cada release lleva al lado un `SHA256SUMS`. Para comprobar que lo que has descargado es lo que
-publiqué:
-
-```bash
-cd ~/Downloads && shasum -a 256 -c SHA256SUMS      # sha256sum -c en Linux
-```
+En Linux es `sha256sum` en vez de `shasum -a 256`. `SHA256SUMS` lleva también `sereno-cuota`; `--ignore-missing` se lo salta si no lo has descargado.
 
 **Desde la página del repositorio**
 
@@ -405,6 +408,7 @@ GitHub. Es el mismo fichero que baja el instalador, en la versión que tenga `ma
 **Con git, si prefieres seguir los cambios**
 
 ```bash
+mkdir -p ~/.local/bin
 git clone https://github.com/ElRaxy/sereno.git && ln -s "$PWD/sereno/sereno" ~/.local/bin/sereno
 ```
 
@@ -536,7 +540,7 @@ sereno --json | jq -r '.sessions[] | .session_id'   # para pasárselos a `claude
 ```
 
 **`id` y `session_id` no son lo mismo, y conviene saber cuál quieres.** `id` es la **clave de la
-fila**: el nombre de la sesión de tmux en una viva (`cc-VanguardIA-90a6fb95`) y el uuid en una del
+fila**: el nombre de la sesión de tmux en una viva (`cc-storefront-90a6fb95`) y el uuid en una del
 historial — sirve para casar filas entre dos llamadas. `session_id` es el **id de la sesión de
 Claude**, el que se le pasa a `--resume`, y es `null` si la fila es de otro CLI. Iban mezclados en
 un solo campo hasta la 1.10.0, y en el selector eso significaba que la tecla que copia daba un
@@ -711,11 +715,12 @@ Se puede dejar puesto: `SERENO_SORT=spend`, o `-spend` para invertirlo.
 **Es un relevo, no una migración, y no puede ser otra cosa.** El contexto de una sesión de Claude
 vive en su transcript, con sus ids de herramienta; no hay formato que otro CLI pueda recoger y
 continuar. Lo que hace `c` es abrir una sesión **nueva** del otro CLI, plantada en el mismo
-directorio y la misma rama, con un briefing de dónde se quedó la de Claude:
+directorio, con un briefing de dónde se quedó la de Claude y en qué rama:
 
 ```
-Vienes a relevar a una sesión de Claude Code. No tienes su historial:
-esto es todo lo que se sabe de ella.
+Estás relevando a una sesión de Claude Code y continúas su trabajo — ERES tú esa sesión ahora, así
+que sigue donde la dejó en vez de empezar de cero. Lo que viene es dónde iba. Su transcripción
+completa está en disco si necesitas más.
 
   proyecto: /Users/tu/code/checkout-api
   rama: feat/webhooks
@@ -727,15 +732,29 @@ esto es todo lo que se sabe de ella.
     ✗  34s  Bash · pytest tests/webhooks -x -q
     ◐   1m  Bash · pytest tests/webhooks -x -q
 
-Oriéntate en ese directorio antes de tocar nada.
+  lo último que se le pidió:
+    El webhook de Stripe reintenta sin parar cuando falla la escritura en la base de datos.
+
+  lo último que dijo:
+    Lo tengo: el handler solo confirma después de escribir.
+
+  su transcripción completa está aquí — léela para tener toda la historia antes de seguir:
+    /Users/tu/.claude/projects/-Users-tu-code-checkout-api/<id>.jsonl
+
+Oriéntate primero en ese directorio y luego sigue con el trabajo de arriba.
 ```
 
-Solo hechos. **Ahí no va ningún prompt ni ninguna respuesta tuya**, y no es remilgo: el briefing
-viaja dentro de la launch configuration de Warp, que se queda en el disco en
-`~/.warp/launch_configurations/`. Meter la conversación de un cliente en un fichero es una
-decisión, así que se pide y nunca es lo que pasa por defecto. `SERENO_RELEVO=completo` la deja
-puesta, y la tecla `k` del cuadro de abajo la enciende para un relevo suelto — una variable de
-entorno no es una forma de ofrecer algo.
+**Ahí van tu último prompt y la última respuesta**, hasta 1.000 caracteres de cada uno, y la ruta
+del transcript con el encargo de leerlo. La tecla `k` del cuadro de abajo lo sube a 4.000 para un
+relevo suelto y `SERENO_RELEVO=completo` lo hace siempre. `SERENO_RELEVO=seco` deja fuera las tres
+cosas y el título, porque una sesión sin título propio lo saca de uno de sus primeros mensajes. Las
+llamadas a herramientas se quedan, con sus órdenes y nombres de fichero. Donde más importa es con Warp: ahí el briefing viaja dentro de
+`~/.warp/launch_configurations/claude-relevo.yaml`, que se queda en el disco y solo puedes leer tú.
+
+**La sesión nueva no pregunta antes de actuar.** Codex arranca con
+`--dangerously-bypass-approvals-and-sandbox` y Claude con `--permission-mode bypassPermissions`,
+use lo que use la sesión de origen. Gemini arranca con sus valores por defecto. El cuadro lo dice
+junto a Codex y a Claude.
 
 `c` abre ese cuadro en vez de lanzar de golpe:
 
@@ -747,8 +766,11 @@ Entregar 3 sesiones a:
 · Migrate CI to reusable workflows
 
 [1] codex   [2] claude
-    gemini, antigravity, kilo — sin comprobar cómo se le pasa un prompt
-[k] incluir la conversación: no
+    codex — sin sandbox ni permisos
+    claude — sin pedir permisos
+    gemini — no instalado
+    antigravity, kilo — sin comprobar cómo se le pasa un prompt
+[k] extracto corto del último prompt y respuesta, y la ruta del transcript
 [m] modelo: por defecto
 [w] abrirlas en: tmux
 
@@ -762,8 +784,8 @@ cancela.
 `m` rota el modelo con el que arranca la sesión nueva — `por defecto` (no pasar flag) más lo que
 liste `SERENO_MODELOS` (`opus,sonnet,haiku` de fábrica). Solo aparece cuando hay entre qué elegir
 y el destino sabe recibir modelo: `claude --model <m>` y `codex -m <m>`, verificados contra cada
-`--help`; `gemini` se queda fuera por lo mismo que arriba. La elección **no** persiste entre
-arranques —un modelo elegido un día y todavía puesto al siguiente es una sorpresa—; solo la
+`--help`; `gemini` arranca con el suyo, porque su flag no está comprobado. La elección **no**
+persiste entre arranques —un modelo elegido un día y todavía puesto al siguiente es una sorpresa—; solo la
 variable de entorno se queda. **Reabrir una sesión parada de Claude con otro modelo la bifurca**
 (`--fork-session`): el transcript viejo se queda como estaba y la sesión nueva arranca con id
 propio. Sin eso, un mismo transcript llevaría dos modelos dentro, y de ahí es de donde sereno lee
@@ -778,8 +800,7 @@ siempre, y empezar cada vez por el primero de la lista es hacerle teclear lo mis
 Los CLI que **no** se pueden ofrecer salen en gris en vez de esconderse — con uno solo instalado
 no habría forma de enterarse de que esto va con más. Van agrupados por su motivo, y los dos no son
 el mismo: *no instalado* se arregla instalándolo, y *sin comprobar cómo se le pasa un prompt* pide
-que alguien confirme en el `--help` de ese CLI cómo se le da el prompt inicial. Esa es la regla que
-mantiene a `gemini` fuera de la tabla, no un olvido.
+que alguien confirme en el `--help` de ese CLI cómo se le da el prompt inicial.
 
 Una sesión cuyo directorio ya no existe **se queda fuera** en vez de arrancar en `~`: un relevo
 que empieza en el sitio equivocado parece que ha funcionado. La comprobación exige ruta
@@ -800,9 +821,9 @@ rollout legible se queda con el directorio vacío en vez de heredar el de la vec
 fuera del relevo como cualquier otra fila sin sitio donde plantarse.
 
 Solo se ofrecen los CLI que estén de verdad en tu `PATH`. Hoy la tabla tiene `codex`
-(`codex [PROMPT]`) y `claude` (`claude [PROMPT]`), que abren sesión interactiva con un prompt
-inicial, comprobado en el `--help` de cada uno; añadir otro es una línea, pero antes hay que
-verificar su flag en vez de suponerlo — que es por lo que `gemini` no está.
+(`codex [PROMPT]`), `claude` (`claude [PROMPT]`) y `gemini` (`gemini -i <prompt>`), que abren
+sesión interactiva con un prompt inicial, comprobado en el `--help` de cada uno; añadir otro es una
+línea, pero antes hay que verificar su flag en vez de suponerlo.
 
 ### `--now`
 
@@ -851,13 +872,13 @@ Hoy · desde las 05:00 · 5 sesiones en 4 proyectos
   la primera a las 10:07, la última a las 10:42
 
 por proyecto
-  VanguardIA                   4       ahora
+  storefront                   4       ahora
   sereno                       1       ahora
 
 a medias
   ● Mejora continua de Sereno              sereno          escribiendo          ahora   47%
-  ● Tienda de Shopify                      VanguardIA      escribiendo          ahora   33%
-  ○ Warp error review                      VanguardIA      te espera a ti    hace 37m   14%
+  ● Tienda de Shopify                      storefront      escribiendo          ahora   33%
+  ○ Warp error review                      storefront      te espera a ti    hace 37m   14%
 ```
 
 **El día empieza a las cinco de la mañana, no a medianoche.** Quien cierra a la una y media
@@ -870,7 +891,7 @@ normal toca menos de veinte. **`--hoy --usage`** añade lo que gastó cada proye
 tiempo activo— y eso sí lee los transcripts enteros:
 
 ```
-  VanguardIA                         2       ahora   89 respuestas · 37m
+  storefront                         2       ahora   89 respuestas · 37m
   sereno                             1       ahora   177 respuestas · 1h 01m
 ```
 
@@ -895,12 +916,12 @@ sesiones**.
   y 285 transcripts de subagentes, 436 KB
 
 por proyecto
-  VanguardIA                       442      3.4 GB
+  storefront                       442      3.4 GB
   y 56 proyectos más, 3.8 MB entre todos
 
 las que más pesan
-     85.2 MB  hace 25d  Rehacer la portada del atelier        445cdc22
-     84.9 MB  hace 20d  Continuar con el atelier              68e64cae
+     85.2 MB  hace 25d  Rehacer la portada del catálogo       445cdc22
+     84.9 MB  hace 20d  Continuar con el catálogo             68e64cae
      …
 
 102 de ellas (2,9 MB) ya no tienen sitio al que volver.
@@ -951,7 +972,8 @@ Hasta la 1.30.2 este flag no hacía nada si tenías una sesión abierta — ver 
 
 `--stop-all` para todas las sesiones vivas; `--stop <nombre>` para una por su nombre. Las dos matan
 la sesión de tmux y archivan su entrada del registro — lo mismo que marcarla y cerrarla desde el
-selector, pero sin abrirlo, para scripts y atajos.
+selector, pero sin abrirlo, para scripts y atajos. El nombre tiene que ser exacto. Las que no están
+abiertas en tmux no se tocan, y el código de salida es 1 si alguna de las pedidas no se paró.
 
 ```bash
 sereno --stop-all         # Paradas 3 sesiones.
@@ -961,6 +983,8 @@ sereno --stop mi-rama     # Parada mi-rama.
 Para parar sesiones pero dejarlas **reanudables** en vez de archivarlas, usa `--stop-sel "idle"`.
 
 ### Restaurar tras un corte
+
+*De momento solo en `main`: la 1.43.0 no lo tiene.*
 
 `sereno --restore` (alias `--restaurar`) lee un snapshot escrito por una **herramienta externa**
 antes de un reinicio o corte de corriente. Sereno no crea estos snapshots ni restaura sesiones
@@ -1044,7 +1068,8 @@ elegible no hay aviso. Este modo sale con 0 salvo errores de uso.
 sereno --demo          # o SERENO_DEMO=1 sereno
 ```
 
-Sesiones inventadas, proyectos inventados. **Úsalo para cualquier cosa que publiques.** El panel
+Sesiones inventadas, proyectos inventados. Vale para el selector, `--list`, `--now` y `--json`;
+`--disk`, `--hoy`, `--find` y `--restore` no tienen demo y lo dicen. **Úsalo para cualquier cosa que publiques.** El panel
 de detalle enseña prompts y respuestas reales, así que una captura de un gestor de sesiones es
 una forma sorprendentemente eficaz de publicar el trabajo de un cliente — la primera toma del GIF
 de arriba salió con nombres de clientes dentro, y por eso existen el modo demo y un test que lo
@@ -1098,8 +1123,8 @@ hacer. Así que lo pregunta `sereno-cuota`, que escribe `~/.sereno/cuota.json`, 
 fichero como leería cualquier otro, sin enterarse de dónde salió. Lo ejecutas o no: sin fichero no hay
 celda en la cabecera, los tres campos `quota_*` de `--json` valen `null`, y no cambia nada más. Toma
 prestado el token OAuth que Claude Code ya tiene en tu llavero y no hace nada más con él — no lo
-refresca, no lo reescribe y no lo imprime — y si ha caducado te enseña la última lectura buena **con
-su edad**, en vez de un cero, que se leería como «no has gastado nada».
+refresca, no lo reescribe y no lo imprime — y si ha caducado te enseña la última lectura buena, **con
+su edad** cuando pasa de 15 minutos, en vez de un cero, que se leería como «no has gastado nada».
 
 Las de Codex, Gemini y Antigravity salen de sus propias carpetas de historial y se reabren con el
 `resume` de su CLI. **Kilo Code** es el raro: es un fork de opencode y guarda todas las sesiones
@@ -1123,8 +1148,10 @@ Si tus sesiones corren dentro de tmux, además tienes memoria en vivo por sesió
 una terminal enganchada, y poder matarlas de verdad. En macOS con Warp, `ENTER` abre la sesión en
 una **ventana nueva** en vez de quedarse con la que estás mirando.
 
-Los dos son opcionales. Sin ellos funciona todo menos la columna de memoria — que entonces no
-ocupa nada, en vez de quedarse ahí vacía — y `ENTER` hace `exec` sobre la terminal actual.
+Los dos son opcionales. Sin ellos pierdes la columna de memoria — que entonces no ocupa nada, en
+vez de quedarse ahí vacía — y cerrar sesiones, y `ENTER` hace `exec` sobre la terminal actual.
+También dejas de ver las quietas: fuera de tmux, una sesión que terminó su turno hace más de 90
+segundos cuenta como historial aunque su ventana siga abierta. Pulsa `TAB` para verla.
 
 Abrir **varias a la vez** —`r` y `c`— va por uno de estos. `r` pregunta por cuál, cuando hay más
 de uno a mano; con uno solo no hay nada que elegir y no aparece ningún cuadro — salvo que
@@ -1177,7 +1204,8 @@ hace `cd` al directorio de la sesión (y **aborta** si ya no está, en vez de se
 `TMUX` del entorno (reenganchar es `tmux attach`, que dentro de tmux se niega con *sessions should
 be nested with care*) y **se borra antes del exec** — un fichero borrado sigue siendo legible por
 el descriptor que `sh` ya tiene abierto, así que el resto corre igual y el briefing no se queda en
-el disco. Vive en `~/.sereno/lanzar`, en `0700`, no en `/tmp`.
+el disco. Si la ventana no llega a abrirse, el guion sí se queda. Vive en `~/.sereno/lanzar`, en
+`0700`, no en `/tmp`.
 
 </details>
 
@@ -1197,8 +1225,8 @@ oído hablar, en una máquina a la que has entrado por SSH.
   este para ver qué está haciendo.
 - **escribir en un transcript, ni en nada que sea de una sesión.** Mata los procesos que le marques,
   y esa es toda la destrucción que lleva dentro.
-- **mandar nada a ninguna parte.** No tiene una sola línea de red, y un test del CI tumba la build
-  si aparece alguna.
+- **abrir una conexión.** `sereno` no tiene una sola línea de red, y un test del CI tumba la build
+  si aparece alguna. Lo que un relevo le pasa a otro agente está en *Privacidad*.
 - **preguntarle a un modelo qué le parece.** Cada estado lo compone el código a partir de hechos
   tipados.
 
@@ -1225,14 +1253,24 @@ respuesta directa, no una promesa:
 
 **`sereno` no tiene una sola línea de red.** Ni `socket`, ni `urllib`, ni `requests` — la lista
 entera de imports es `base64, os, stat, sys, json, re, shlex, shutil, subprocess, time,
-datetime, pathlib, sqlite3, unicodedata, uuid, traceback` y `curses`. Nada de lo que lee puede salir de tu máquina, porque no hay dentro
-nada capaz de mandar nada a ningún sitio.
+datetime, pathlib, sqlite3, unicodedata, uuid, traceback` y `curses`. No hay dentro nada capaz de abrir una conexión.
+
+**Dos programas que no son `sereno` sí usan la red:**
+
+- **El agente al que le entregas una sesión.** `c` le pasa el proyecto, el título, las últimas
+  llamadas a herramientas, el último prompt, la última respuesta y la ruta del transcript, con el
+  encargo de leerlo. Ese agente trabaja con su proveedor, así que todo eso puede acabar allí.
+  `SERENO_RELEVO=seco` deja fuera el título, el prompt, la respuesta y la ruta.
+- **`sereno-cuota`**, que se instala al lado y solo corre si lo lanzas tú. Le pregunta a Anthropic
+  cuánto llevas gastado de tu plan, con el token de Claude Code. No manda texto de tus
+  conversaciones.
 
 Los únicos programas externos que llega a ejecutar son `ps` (memoria y ascendencia), `tmux` (listar y matar
 sesiones, y abrir una ventana por sesión), `open` (pasarle una sesión a Warp), `osascript` (una
 ventana de Terminal.app por sesión, y —bajo `--watch`— el aviso de escritorio), `defaults` (leer
-tu locale en macOS) y `notify-send` para ese mismo aviso fuera de macOS. Sin telemetría, sin
-analíticas, sin comprobación de actualizaciones.
+tu locale en macOS) y `notify-send` para ese mismo aviso fuera de macOS. `--restore` añade `sysctl`
+(cuándo arrancó la máquina) y, si lo tienes, `cmux` (recomponer sus ventanas; `SERENO_CMUX_BIN` dice cuál). `ENTER` sin Warp le
+deja tu terminal a `/bin/sh`. Sin telemetría, sin analíticas, sin comprobación de actualizaciones.
 
 **La orden que reabre una sesión la ejecuta tu terminal, no `sereno`** — Warp la escribe en una
 shell *interactiva*, donde mandan tus alias. Por eso el CLI entra con su ruta absoluta
@@ -1243,8 +1281,8 @@ el flag era `--allow-dangerously-skip-permissions`. El fichero de arranque decí
 
 Una cosa que conviene decir clara: un aviso de `--watch` mete el **título de la sesión** en el
 centro de notificaciones del sistema, que en una máquina compartida o mientras compartes
-pantalla es un sitio donde igual no lo quieres. El aviso lleva el título y el proyecto, nunca la
-conversación.
+pantalla es un sitio donde igual no lo quieres. El aviso lleva el título y el proyecto. Una sesión
+sin título propio lo saca de tu primer mensaje, así que ese texto también puede acabar ahí.
 
 `tests/test_sin_red.py` recorre el AST en cada vuelta de CI y falla si aparece un import de red,
 o un binario externo que no esté en esa lista. No hace falta que me creas: el test *es* la
@@ -1277,9 +1315,9 @@ ejecuta, y es donde se reporta cualquier cosa explotable.
 Mira `ls ~/.claude/projects`, que es lo único que necesita. Si la carpeta está vacía es que no
 has usado Claude Code en esta máquina (o `$HOME` no es el que crees, cosa que pasa bajo `sudo`).
 
-Si lista sesiones pero faltan las que esperabas, seguramente estén en la pestaña
-**`historial`** y no en `claude`: todo aquello cuyo transcript lleve más de 90 segundos quieto
-cuenta como reanudable, no como vivo. Pulsa `TAB`.
+Si lista sesiones pero faltan las que esperabas, pulsa `TAB`: fuera de tmux, una sesión que terminó
+su turno y lleva 90 segundos quieta cuenta como historial, no como viva, y el historial solo se
+carga entonces.
 
 </details>
 
@@ -1351,6 +1389,13 @@ tu máquina si borras el script.
 | `SERENO_CTX_MAX` | deducido | tope de contexto en tokens, cuando la cascada falla |
 | `SERENO_CTX_AVISO` | `80,90` | los porcentajes a los que avisa `--watch`. Un `0` apaga el aviso de contexto |
 | `SERENO_SORT` | `activity` | con qué orden abre el selector: `context`, `project`, `memory`, `spend`. Un `-` delante lo invierte |
+| `SERENO_MODELOS` | `opus,sonnet,haiku` | los modelos que rota la tecla `[m]` al reabrir o relevar. `por defecto` (sin flag) va siempre primero |
+| `SERENO_RELEVO` | extracto corto | qué lleva un relevo: `completo` para extractos más largos, `seco` para dejar fuera el título, el último prompt, la última respuesta y la ruta del transcript |
+| `SERENO_ARNES` | todos | el único CLI que se ofrece para un relevo: `codex`, `claude` o `gemini` |
+| `SERENO_LANZADOR` | pregunta | dónde se abren varias sesiones: `warp`, `iterm`, `kitty`, `tmux` o `terminal` |
+| `SERENO_JORNADA` | `5` | la hora a la que empieza el día para `--hoy` |
+| `SERENO_TMUX_AUTO` | apagado | `1` para que el selector corra dentro de tmux y los relevos se abran en la misma ventana |
+| `SERENO_KILO_DB` | la encuentra | la base de datos de Kilo Code que se lee |
 | `SERENO_TMUX_SOCK` | `claude-code` | qué socket de tmux se lee |
 | `SERENO_REGISTRY` | `~/.claude/warp-sessions` | dónde vive el registro opcional del lanzador |
 | `SERENO_BIN` | `~/.local/bin` | dónde deja el fichero `install.sh` |
@@ -1366,7 +1411,7 @@ SERENO_CTX_MAX=1000000 SERENO_LANG=en sereno
 
 ## 🧠 Sobre el código
 
-Un fichero, unas 3.200 líneas, solo librería estándar.
+Un fichero, solo librería estándar.
 
 Los comentarios están **en castellano** a propósito. Explican *por qué* está cada cosa como está,
 casi siempre nombrando el incidente que lo provocó, y traducirlos lo aplanaría a prosa genérica.
@@ -1407,7 +1452,7 @@ python3 tests/todos.py
 ```
 
 Es la misma entrada que usa el CI, así que no hay lista escrita a mano que se quede atrás: recoge
-la carpeta entera, imprime una línea por fichero y termina con la cuenta. Hoy son ochenta y tres tests,
+la carpeta entera, imprime una línea por fichero y termina con la cuenta. Hoy son ochenta y cuatro tests,
 y el CI los corre todos en macOS y Ubuntu contra Python 3.8, 3.12 y 3.13. Casi todos vigilan algo
 que falla **en silencio**, que es justo por lo que existen:
 
@@ -1487,8 +1532,8 @@ bump a un remoto de mentira y a un directorio local de assets — que es como `t
 ejerce el camino entero, empujón incluido, sin tocar la red.
 
 `release.sh` llama a `gh`, así que sale a la red — es una herramienta de mantenimiento y **no
-forma parte del programa publicado**. La release lleva un fichero, `sereno`, y `test_sin_red.py`
-cubre ese.
+forma parte del programa publicado**. La release lleva dos ficheros: `sereno`, que es el que
+cubre `test_sin_red.py`, y `sereno-cuota`, que va aparte porque sí abre una conexión.
 
 El GIF se regenera con `vhs demo.tape` ([vhs](https://github.com/charmbracelet/vhs)) — y mirando
 los fotogramas antes de commitearlos. Con `SERENO_DEMO=1` delante, siempre: el panel enseña
