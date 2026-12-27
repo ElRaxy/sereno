@@ -475,17 +475,22 @@ def tmux_list():
     return out
 
 
-def tmux_kill(name=None):
+def tmux_kill(name):
+    """Cierra esa sesion de tmux. True si tmux la cerro, False si no.
+
+    El `=` pide el nombre EXACTO: sin el, `-t my` vale para `my-branch` y se cerraba la
+    que nadie habia nombrado.
+    """
     # El `check=False` ignora el codigo de salida, pero NO protege de que el binario no
     # exista: eso es un `FileNotFoundError` que se lleva el programa por delante, y aqui
     # dentro de curses se lo lleva sin dejar rastro en la pantalla. Es el mismo fallo que
     # cazamos en las cuatro copias del `open` en 1.24-1.27; este era el ultimo que
     # quedaba, protegido solo por que sin tmux no hay filas que matar.
-    orden = ["kill-session", "-t", name] if name else ["kill-server"]
     try:
-        subprocess.run([TMUX_BIN, "-L", SOCK] + orden, check=False)
+        return subprocess.run([TMUX_BIN, "-L", SOCK, "kill-session", "-t", "=" + name],
+                              capture_output=True, check=False).returncode == 0
     except OSError:
-        pass
+        return False
 
 
 def meta_by_tmux(vivas=None):
@@ -2510,8 +2515,23 @@ def parse_sel(text, rows):
     return out or None
 
 
+def _sesion_propia():
+    """La sesion de `tmux -L {SOCK}` en la que corre este sereno, o ""."""
+    if not os.environ.get("TMUX", "").split(",")[0].endswith("/" + SOCK):
+        return ""
+    try:
+        return subprocess.run([TMUX_BIN, "-L", SOCK, "display-message", "-p", "-t",
+                               os.environ.get("TMUX_PANE", ""), "#{session_name}"],
+                              capture_output=True, text=True, check=False).stdout.strip()
+    except OSError:
+        return ""
+
+
 def stop_rows(rows, forget):
-    """Para las sesiones tmux dadas.
+    """Para las sesiones tmux dadas y devuelve cuantas paro.
+
+    Las que no estan en tmux se saltan: no hay proceso al que llegar, y ni archivarlas ni
+    contarlas es verdad mientras siguen corriendo en su terminal.
 
     forget=True archiva ademas su entrada del registro: sin eso la entrada
     sobrevive al kill (el wrapper hizo exec y no tiene trap que la borre) y la
@@ -2520,19 +2540,40 @@ def stop_rows(rows, forget):
     reanudar a mano con `claude --resume <id>`.
     """
     dest = ROOT / "closed" / time.strftime("%Y%m%d-%H%M%S") if forget else None
-    cerrados = []
-    for r in rows:
-        tmux_kill(r["name"])
+    cerrados, paradas = [], 0
+    # La sesion desde la que se lanza, la ultima: cerrarla se lleva este proceso por delante
+    # y las que faltaran se quedarian abiertas.
+    propia = _sesion_propia()
+    for r in sorted(rows, key=lambda r: r["name"] == propia):
+        if r.get("_sin_proceso"):
+            continue
+        if r["name"] == propia:
+            apunta_cerradas(cerrados)          # despues de la suya ya no queda quien lo haga
+            cerrados = []
+        # Si tmux no la cerro sigue ahi, o se fue sola y hay que poder reanudarla: en los
+        # dos casos, darla por cerrada la quitaria de la lista sin haberla parado.
+        if not tmux_kill(r["name"]):
+            continue
+        paradas += 1
         cerrados += _claves_de(r)
         f = (r.get("meta") or {}).get("_file")
         if forget and f:
-            dest.mkdir(parents=True, exist_ok=True)
-            try:
+            try:                       # sin permiso de escritura se siguen parando las demas
+                dest.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(f), str(dest / f.name))
             except OSError:
                 pass
     apunta_cerradas(cerrados)
-    return len(rows)
+    return paradas
+
+
+def dice_paradas(n, pedidas, hecho):
+    """Imprime `hecho` si paro alguna y cuantas no. Devuelve el codigo de salida."""
+    if n or not pedidas:
+        print(hecho)
+    if n < pedidas:
+        print(_("{n} not open in tmux: nothing to stop there.", n=pedidas - n))
+    return 0 if n == pedidas else 1
 
 
 # Lo que se acaba de cerrar, para que no vuelva por la puerta del disco.
@@ -7426,6 +7467,10 @@ def _T():
         "Sessions that died": "Sesiones que murieron",
         "Stopped {n} sessions.": "Paradas {n} sesiones.",
         "Stopped {s}.": "Parada {s}.",
+        "No session called {s} is open in tmux.":
+            "No hay ninguna sesi\u00f3n abierta en tmux que se llame {s}.",
+        "{n} not open in tmux: nothing to stop there.":
+            "{n} fuera de tmux: ah\u00ed no hay nada que parar.",
         "--stop needs a session name.": "--stop necesita el nombre de una sesión.",
         "They all already have a tab open.": "Todas están ya abiertas en una pestaña.",
         "[in a tab]": "[en una pestaña]",
@@ -8780,20 +8825,18 @@ def main():
         if not rows:
             print(_("No sessions running."))
             return 0
-        tmux_kill()
-        # Tambien por aqui: parar sin apuntarlo las devuelve desde el disco, y estas
-        # dos rutas no pasan por `stop_rows`.
-        apunta_cerradas([c for r in rows for c in _claves_de(r)])
-        print(_("Stopped {n} sessions.", n=len(rows)))
-        return 0
+        n = stop_rows(rows, forget=True)
+        return dice_paradas(n, len(rows), _("Stopped {n} sessions.", n=n))
     if "--stop" in argv:
         try:
             name = argv[argv.index("--stop") + 1]
         except IndexError:
             print(_("--stop needs a session name."))
             return 2
-        tmux_kill(name)
-        apunta_cerradas([c for r in rows if r["name"] == name for c in _claves_de(r)])
+        n = stop_rows([r for r in rows if r["name"] == name], forget=True)
+        if not n:
+            print(_("No session called {s} is open in tmux.", s=name))
+            return 1
         print(_("Stopped {s}.", s=name))
         return 0
     for flag, forget in (("--close-sel", True), ("--stop-sel", False)):
@@ -8808,9 +8851,9 @@ def main():
                 print(_("I don't understand that selection: {e}", e=expr))
                 return 2
             n = stop_rows([rows[i] for i in idx], forget)
-            print(_("{n} stopped and archived.", n=n) if forget
-                  else _("{n} stopped.", n=n))
-            return 0
+            return dice_paradas(n, len(idx),
+                                _("{n} stopped and archived.", n=n) if forget
+                                else _("{n} stopped.", n=n))
 
     # ── sesiones vivas en tmux: siguen corriendo con Warp cerrado ──
     if rows:

@@ -60,7 +60,7 @@ def main():
         f"id={a}\ncwd=/home/u/proyecto\npid=999\ntmux_session=cc-demo-1\n")
     viva = [("cc-demo-1", int(time.time()) - 60, False, "una sesion", "999")]
     ns["tmux_list"] = lambda *x, **k: viva
-    ns["tmux_kill"] = lambda *x, **k: viva.clear()
+    ns["tmux_kill"] = lambda *x, **k: viva.clear() or True
 
     antes = ns["live_sessions"]()
     if len(antes) != 2:
@@ -102,13 +102,41 @@ def main():
     viejo_id, stem_real = str(uuid.uuid4()), str(uuid.uuid4())
     tr = transcript(ns3, tmp3, stem_real)
     ns3["tmux_list"] = lambda *x, **k: []
-    ns3["tmux_kill"] = lambda *x, **k: None
+    ns3["tmux_kill"] = lambda *x, **k: True
     ns3["stop_rows"]([{"name": "cc-reanudada",
                        "meta": {"id": viejo_id, "_transcript": tr}}], forget=False)
     nombres3 = [r["name"] for r in ns3["live_sessions"]()]
     if any(stem_real in n for n in nombres3):
         fallos.append("una sesion reanudada vuelve: se apunto su id pero no el stem "
                       f"de su transcript ({nombres3})")
+
+    # 4b. La que no esta en tmux sigue corriendo en su terminal: ni se cuenta, ni se
+    #     archiva su entrada, ni desaparece de la lista. Se contaba como parada.
+    ns5, tmp5 = monta()
+    suelta = str(uuid.uuid4())
+    transcript(ns5, tmp5, suelta)
+    entrada = ns5["LIVE"] / "998-1.env"
+    entrada.write_text(f"id={suelta}\n")
+    pedidas = []
+    ns5["tmux_list"] = lambda *x, **k: []
+    ns5["tmux_kill"] = lambda n: pedidas.append(n) or n == "cc-abierta"
+    fuera = [dict(r, meta=dict(r["meta"], _file=entrada)) for r in ns5["live_sessions"]()]
+    abierta = {"name": "cc-abierta", "meta": {"id": str(uuid.uuid4())}}
+    # Y la que tmux no pudo cerrar tampoco se archiva: su entrada tiene que seguir ahi.
+    resiste = ns5["LIVE"] / "997-1.env"
+    resiste.write_text("id=resiste\n")
+    ida = {"name": "cc-ya-no-esta", "meta": {"id": "resiste", "_file": resiste}}
+    n = ns5["stop_rows"](fuera + [abierta, ida], forget=True)
+    if len(fuera) != 1 or not fuera[0].get("_sin_proceso"):
+        fallos.append(f"el caso de fuera de tmux no esta montado: {fuera}")
+    if n != 1 or pedidas != ["cc-abierta", "cc-ya-no-esta"]:
+        fallos.append(f"stop_rows cuenta {n} y pide {pedidas}: solo se cerro una")
+    if not entrada.exists() or not resiste.exists():
+        fallos.append("se archiva la entrada de una sesion que sigue corriendo")
+    if "resiste" in ns5["cerradas_recientes"]():
+        fallos.append("se apunta como cerrada una que tmux no cerro")
+    if suelta not in [r["name"] for r in ns5["live_sessions"]()]:
+        fallos.append("la que no se paro desaparece de la lista")
 
     # 5. El apunte caduca. Uno viejo no puede seguir escondiendo una sesion: si el
     #    transcript se toca otra vez, es que alguien la revivio y tiene que verse.

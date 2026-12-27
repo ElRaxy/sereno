@@ -31,6 +31,10 @@
 - El briefing solo se escribe en `~/.warp/launch_configurations/` cuando el relevo se abre
   en Warp, y con permisos `0600`. Con tmux o Terminal.app quedaba ahí sin que nadie lo
   leyera; un `claude-relevo.yaml` de una versión anterior se puede borrar.
+- `--stop <nombre>` exige el nombre exacto: `--stop my` cerraba `my-branch` y contestaba
+  que había parado `my`. Si no para nada lo dice y sale con 1.
+- `--stop-all`, `--close-sel` y `--stop-sel` cuentan solo las que cerraron. Las que no están
+  en tmux ya no se cuentan ni se archivan, y `--stop-all` archiva su entrada como decía el README.
 
 ## 1.43.0
 

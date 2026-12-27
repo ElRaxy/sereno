@@ -24,7 +24,7 @@ este programa— le abriria tres ventanas en mitad de sus sesiones de verdad.
 Si no hay tmux, esto FALLA en vez de saltarse: un test que se calla cuando falta su
 dependencia no protege nada, solo lo parece. El CI lo instala antes de la bateria.
 """
-import json, os, pathlib, shutil, subprocess, sys, tempfile, time
+import json, os, pathlib, shlex, shutil, subprocess, sys, tempfile, time
 
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 SOCK = "sereno-tests"
@@ -136,6 +136,64 @@ def sin_servidor(tmp):
         return None
 
 
+def parar(tmp):
+    """`--stop` y `--stop-all` contra un tmux de verdad: (codigo, sesiones que quedan,
+    entradas que quedan en el registro).
+
+    El nombre a medias es el caso que importa: tmux acepta prefijos en `-t`, y `--stop my`
+    cerraba `my-branch` y contestaba que habia parado `my`.
+    """
+    casa = pathlib.Path(tmp)/"casa"; casa.mkdir()
+    vivas = casa/"registro"/"live"; vivas.mkdir(parents=True)
+    # El registro, puesto a mano y dentro del temporal: cambiar `HOME` no basta si quien
+    # corre la bateria lo tiene en una variable, y `--stop-all` archiva lo que encuentra.
+    entorno = dict(os.environ, HOME=str(casa), SERENO_TMUX_SOCK=SOCK, SERENO_LANG="en",
+                   SERENO_REGISTRY=str(casa/"registro"), SERENO_DEMO="0")
+    entorno.pop("TMUX", None)
+    for n in ("my-branch", "other"):
+        (vivas/f"{n}.env").write_text(f"id={n}\ncwd={casa}\npid=1\ntmux_session={n}\n")
+    h = {}
+    try:
+        for n in ("my-branch", "other", "third"):
+            tmux("new-session", "-d", "-s", n, "sleep 60")
+        for args in (["--stop", "my"], ["--stop", "my-branch"], ["--stop-all"]):
+            r = subprocess.run([sys.executable, str(RAIZ/"sereno"), *args],
+                               capture_output=True, text=True, env=entorno, timeout=60)
+            quedan = tmux("list-sessions", "-F", "#{session_name}").stdout.split()
+            h[" ".join(args)] = (r.returncode, sorted(quedan), len(list(vivas.glob("*.env"))))
+        # Y sin el filtro por nombre de `main()` delante, que ya descarta `my` el solo: si
+        # la sesion se va entre el listado y el cierre, el `=` es lo unico que queda.
+        tmux("new-session", "-d", "-s", "my-branch", "sleep 60")
+        r = subprocess.run([sys.executable, "-c",
+                            "import pathlib\nns = {'__name__': 'sereno_test'}\n"
+                            "exec(compile(pathlib.Path(%r).read_text(), 'sereno', 'exec'), ns)\n"
+                            "print(ns['tmux_kill']('my'))" % str(RAIZ/"sereno")],
+                           capture_output=True, text=True, env=entorno, timeout=60)
+        quedan = tmux("list-sessions", "-F", "#{session_name}").stdout.split()
+        h["tmux_kill my"] = (r.stdout.strip(), sorted(quedan), 0)
+        # Y desde dentro de una de ellas, la primera de la lista: al cerrar la suya, tmux se
+        # lleva a sereno por delante y las demas se quedaban abiertas.
+        (casa/"registro/closed-recientes.txt").unlink()        # las de la vuelta anterior
+        for n in ("my-branch", "other"):
+            (vivas/f"{n}.env").write_text(f"id={n}\ncwd={casa}\npid=1\ntmux_session={n}\n")
+        tmux("new-session", "-d", "-s", "other", "sleep 60")
+        fijas = [f"{k}={entorno[k]}" for k in ("HOME", "SERENO_TMUX_SOCK", "SERENO_LANG",
+                                               "SERENO_REGISTRY", "SERENO_DEMO")]
+        tmux("new-session", "-d", "-s", "aa-mia",
+             shlex.join(["env", *fijas, sys.executable, str(RAIZ/"sereno"), "--stop-all"]))
+        fin = time.time() + 30
+        while time.time() < fin and "aa-mia" in tmux("list-sessions", "-F", "#{session_name}").stdout:
+            time.sleep(0.2)
+        quedan = tmux("list-sessions", "-F", "#{session_name}").stdout.split()
+        apuntadas = (casa/"registro/closed-recientes.txt")
+        apuntadas = apuntadas.read_text() if apuntadas.exists() else ""
+        h["--stop-all desde dentro"] = (all(n in apuntadas for n in ("my-branch", "other")),
+                                        sorted(quedan), len(list(vivas.glob("*.env"))))
+    finally:
+        tmux("kill-server")
+    return h
+
+
 def main():
     if not shutil.which("tmux"):
         print("FALLO: no hay tmux. Este test lo NECESITA — si se saltara, el unico")
@@ -144,6 +202,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         h = hechos(tmp)
         h["devuelve_sin_servidor"] = sin_servidor(tmp)
+        paradas = parar(tmp)
     fallos = []
     if "error" in h:
         print("FALLO: el programa de dentro no llego a escribir sus hechos:")
@@ -188,6 +247,13 @@ def main():
             fallos.append(f"la ventana {nom} quedo en {visto} y se pidio {pedido}")
     if h["devuelve_sin_servidor"] != 0:
         fallos.append(f"sin ningun tmux dice haber abierto {h['devuelve_sin_servidor']}")
+    for orden, espera in (("--stop my", (1, ["my-branch", "other", "third"], 2)),
+                          ("--stop my-branch", (0, ["other", "third"], 1)),
+                          ("--stop-all", (0, [], 0)),
+                          ("tmux_kill my", ("False", ["my-branch"], 0)),
+                          ("--stop-all desde dentro", (True, [], 0))):
+        if paradas[orden] != espera:
+            fallos.append(f"{orden}: (codigo, quedan, en el registro) es {paradas[orden]}, no {espera}")
     if h["guiones_que_quedan"]:
         fallos.append(f"{h['guiones_que_quedan']} guion(es) sin borrar")
 

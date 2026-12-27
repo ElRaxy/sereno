@@ -332,8 +332,8 @@ MUTANTES = [
      "    LANZADORES[cual][1](pestanas)\n    return cual, len(pestanas)",
      "test_lanzadores.py"),
     ("tmux_kill vuelve a llamar al binario sin try",
-     '    try:\n        subprocess.run([TMUX_BIN, "-L", SOCK] + orden, check=False)\n    except OSError:\n        pass',
-     '    subprocess.run([TMUX_BIN, "-L", SOCK] + orden, check=False)',
+     '                              capture_output=True, check=False).returncode == 0\n    except OSError:',
+     '                              capture_output=True, check=False).returncode == 0\n    except ZeroDivisionError:',
      "test_lanzadores.py"),
     # Dentro de tmux, el relevo tiene que abrir "donde ya estas": si tmux deja de pasar al
     # frente, vuelve a caer en Warp —ventana nueva— y se pierde el "mismo Warp".

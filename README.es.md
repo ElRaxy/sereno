@@ -968,7 +968,8 @@ Hasta la 1.30.2 este flag no hacía nada si tenías una sesión abierta — ver 
 
 `--stop-all` para todas las sesiones vivas; `--stop <nombre>` para una por su nombre. Las dos matan
 la sesión de tmux y archivan su entrada del registro — lo mismo que marcarla y cerrarla desde el
-selector, pero sin abrirlo, para scripts y atajos.
+selector, pero sin abrirlo, para scripts y atajos. El nombre tiene que ser exacto. Las que no están
+abiertas en tmux no se tocan, y el código de salida es 1 si alguna de las pedidas no se paró.
 
 ```bash
 sereno --stop-all         # Paradas 3 sesiones.

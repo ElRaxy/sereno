@@ -1001,7 +1001,8 @@ Until 1.30.2 this flag did nothing if you had a session open — see the CHANGEL
 
 `--stop-all` stops every live session; `--stop <name>` stops one by its name. Both kill the tmux
 session and archive its registry entry — the same as marking and closing from the picker, but
-without opening it, for scripts and shortcuts.
+without opening it, for scripts and shortcuts. The name has to match exactly. Sessions that are
+not open in tmux are left alone, and the exit code is 1 if any you asked for was not stopped.
 
 ```bash
 sereno --stop-all         # Stopped 3 sessions.
