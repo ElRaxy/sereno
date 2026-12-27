@@ -80,6 +80,18 @@ def main():
             fallos.append(f"una sesion de hace dos horas llega como "
                           f"{fila2.get('fuente')!r}, se esperaba 'historial'")
 
+        # Las mayusculas con tilde o ene, copiadas tal cual y en minuscula. Los bytes solo
+        # bajan ASCII, asi que «Índice» no se encontraba de ninguna de las dos formas.
+        t.write_text(json.dumps({"type": "user", "message": {
+            "role": "user", "content": "revisa el Índice de ESPAÑA"}},
+            ensure_ascii=False) + "\n", encoding="utf-8")
+        for palabra in ("Índice", "índice", "España", "revisa"):
+            if len(ns["buscar"](palabra, todo=True)) != 1:
+                fallos.append(f"no encuentra {palabra!r} en «revisa el Índice de ESPAÑA»")
+        if ns["buscar"]("Ínsula", todo=True):
+            fallos.append("con tilde encuentra cualquier cosa")
+        t.write_text("\n".join(json.dumps(x) for x in LINEAS) + "\n")
+
         # Una palabra que SOLO esta en la basura no puede devolver nada.
         if ns["buscar"]("400 ficheros", todo=True):
             fallos.append("encuentra texto que solo esta en un tool_result")

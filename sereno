@@ -1980,7 +1980,13 @@ def buscar(aguja, limite=200, todo=False):
     """[(fila, [(quien, fragmento)])] por sesion, de la mas reciente a la mas vieja."""
     if DEMO or not PROJECTS.is_dir():
         return []
-    a = aguja.lower().encode("utf-8", "replace")
+    # `bytes.lower()` solo baja las letras ASCII: con una tilde o una ene en la aguja,
+    # «Índice» seguia en mayuscula en el fichero y no casaba ni copiada tal cual. Ahi se
+    # compara texto; sin ellas se quedan los bytes, que es lo barato.
+    if aguja.isascii():
+        a, plano = aguja.lower().encode(), bytes.lower
+    else:
+        a, plano = aguja.lower(), lambda b: b.decode("utf-8", "replace").lower()
     cands, tirados = [], 0
     for p in PROJECTS.glob("*/*.jsonl"):
         if not _UUID.match(p.stem):
@@ -2029,11 +2035,11 @@ def buscar(aguja, limite=200, todo=False):
             crudo = p.read_bytes()
         except OSError:
             continue
-        if a not in crudo.lower():
+        if a not in plano(crudo):
             continue          # criba barata: descarta el 80% sin parsear un solo JSON
         aciertos = []
         for linea in crudo.split(b"\n"):
-            if a not in linea.lower():
+            if a not in plano(linea):
                 continue
             try:
                 j = json.loads(linea)
@@ -3576,7 +3582,7 @@ def relevo(sel, arnes=None, con_conversacion=None, lanzador=None, modelo=None):
     return arnes, aviso
 
 
-def reanuda(pestanas, config, archivar):
+def reanuda(pestanas, config, archivar, donde=None):
     """Abre estas pestanas y archiva `archivar` SOLO si alguna se abrio. (cual, cuantas).
 
     Vive aqui fuera porque la usan las DOS rutas que reanudan huerfanas —el selector y la
@@ -3588,8 +3594,10 @@ def reanuda(pestanas, config, archivar):
     Archivar es decir "esta ya esta resuelta", y a partir de ahi la lista no la vuelve a
     ofrecer. Sin abrir, archivar es perderla.
     """
-    cual, hechas = abre_varias(pestanas, config)
-    if hechas:
+    cual, hechas = abre_varias(pestanas, config, donde)
+    # Todas o ninguna: el abridor dice cuantas abrio y no cuales, y archivar la que fallo
+    # es perderla. Una reabierta que se vuelva a ofrecer se descarta.
+    if hechas and hechas == len(pestanas):
         archive(archivar, "restored")
     return cual, hechas
 
@@ -7147,14 +7155,15 @@ def describe(e):
     return line
 
 
-def write_launch_config(items):
+def write_launch_config(items, modelo=None):
     """Las huerfanas son entradas del registro, no filas de la lista: no tienen `meta`
     ni pasan por `_comando_de()`, asi que su comando se compone aqui. El YAML, no."""
     pestanas = []
     for e in items:
         flags = e.get("resume_flags__list") or []
         cmd = " ".join([shlex.quote(bin_cli("claude")), "--resume", e["id"]]
-                       + [shlex.quote(f) for f in flags])
+                       + [shlex.quote(f) for f in flags + _con_modelo("claude", modelo)]
+                       + (["--fork-session"] if modelo else []))
         pestanas.append((label(e), cmd, e["cwd"]))
     return _escribe_config(CONFIG_NAME, pestanas), pestanas
 
@@ -8995,22 +9004,40 @@ def main():
     if "--yes" not in argv and sys.stdin.isatty():
         # Mismo selector que para las vivas: marcar = quitarlas de en medio,
         # r = reanudarlas. Un apagon deja aqui una lista larga y no todas interesan.
-        def ejecutar_h(verbo, sel):
-            elegidas = [r["meta"] for r in sel]
+        # Los mismos cuatro parametros que `ejecutar`: `r` pregunta donde y con que modelo
+        # y se los pasa a los dos. Con dos, reabrir una huerfana tumbaba el selector.
+        def ejecutar_h(verbo, sel, donde=None, modelo=None):
+            # Con TAB entran tambien las del historial y las de otros CLI, que no son
+            # entradas del registro: ni tienen fichero que archivar ni se abren igual.
+            elegidas = [r["meta"] for r in sel if r["meta"].get("_file")]
             if verbo == "close":
                 archive(elegidas, "dismissed")
                 aviso = _("{n} discarded: they will not be offered again.", n=len(elegidas))
             else:
-                _path, pestanas = write_launch_config(elegidas)
+                # Sin directorio al que volver la ventana se abre y el guion aborta: contaria
+                # como reanudada y se archivaria. Se queda en la lista y se dice.
+                sin_sitio_ = [e for e in elegidas if not _dir_util(e.get("cwd"))]
+                elegidas = [e for e in elegidas if _dir_util(e.get("cwd"))]
+                _path, pestanas = write_launch_config(elegidas, modelo)
+                otras, _sf = pestanas_de([r for r in sel if not r["meta"].get("_file")], modelo)
+                if otras:
+                    pestanas += otras
+                    _escribe_config(CONFIG_NAME, pestanas)
                 # Se archiva DESPUES de abrir, y solo si se abrio. Al reves —como estaba—
                 # un `open` que falla dejaba las huerfanas marcadas como restauradas: no
                 # se abrian y ademas dejaban de ofrecerse, que es perderlas.
-                cual, hechas = reanuda(pestanas, CONFIG_NAME, elegidas)
+                if not pestanas:
+                    return (_("{n} have nowhere to go back to", n=len(sin_sitio_)),
+                            [fila_de_huerfana(e) for e in orphans()
+                             if e.get("id") and e.get("_transcript")])
+                cual, hechas = reanuda(pestanas, CONFIG_NAME, elegidas, donde)
                 if hechas:
                     aviso = _("{n} resumed with {v}", n=hechas, v=cual)
                 else:
                     aviso = _("Nothing here can open several at once: "
                               "no Warp, no tmux around, no Terminal.app.")
+                if sin_sitio_:
+                    aviso += " \u00b7 " + _("{n} have nowhere to go back to", n=len(sin_sitio_))
             quedan = [e for e in orphans() if e.get("id") and e.get("_transcript")]
             return aviso, [fila_de_huerfana(e) for e in quedan]
 

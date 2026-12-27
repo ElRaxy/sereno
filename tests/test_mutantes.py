@@ -97,12 +97,12 @@ MUTANTES = [
 
     # ── reanudar huerfanas: archivar sin haber abierto es perderlas ──────────
     ("se archiva una huerfana aunque no se abriera",
-     '    if hechas:\n        archive(archivar, "restored")',
+     '    if hechas and hechas == len(pestanas):\n        archive(archivar, "restored")',
      '    if True:\n        archive(archivar, "restored")',
      "test_huerfanas_no_se_archivan_sin_abrir.py"),
     ("el archive sale de la guarda y corre siempre",
-     '    cual, hechas = abre_varias(pestanas, config)\n    if hechas:\n        archive(archivar, "restored")',
-     '    cual, hechas = abre_varias(pestanas, config)\n    archive(archivar, "restored")',
+     '    if hechas and hechas == len(pestanas):\n        archive(archivar, "restored")',
+     '    archive(archivar, "restored")',
      "test_huerfanas_no_se_archivan_sin_abrir.py"),
 
     # ── el raton SGR, que el ncurses de macOS no sabe leer ───────────────────

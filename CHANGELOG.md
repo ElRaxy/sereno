@@ -35,6 +35,9 @@
   que había parado `my`. Si no para nada lo dice y sale con 1.
 - `--stop-all`, `--close-sel` y `--stop-sel` cuentan solo las que cerraron. Las que no están
   en tmux ya no se cuentan ni se archivan, y `--stop-all` archiva su entrada como decía el README.
+- `r` vuelve a reabrir sesiones huérfanas. Desde que pregunta dónde abrirlas y con qué modelo,
+  el selector se cerraba con «sin cambios».
+- `--find` encuentra palabras con tilde o eñe en mayúscula («Índice», «ESPAÑA»).
 
 ## 1.43.0
 
