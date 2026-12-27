@@ -365,6 +365,12 @@ llevas gastado del plan y escribe `~/.sereno/cuota.json`, que `sereno` lee como 
 otro fichero. Es un programa aparte a propósito —`sereno` no hace red y ese sí— y no estás
 obligado a ejecutarlo nunca: sin él simplemente no hay celda de cuota.
 
+> **Esta página describe `main`.** Homebrew y Releases te dan la 1.43.0, que no tiene lo que el
+> [registro de cambios](CHANGELOG.md) apunta en *Unreleased*: `--restore`, las filas de los Codex
+> en marcha y los arreglos de `--stop`, `--find` y el relevo. En la 1.43.0 `--stop my` también
+> cierra `my-branch`, y el cuadro del relevo no dice que Codex y Claude arrancan sin pedir permiso.
+> *La de una línea* y *Con git* te dan `main`.
+
 **Con Homebrew**
 
 ```bash
@@ -383,19 +389,16 @@ curl -fsSL https://raw.githubusercontent.com/ElRaxy/sereno/main/install.sh | sh
 **Desde la página de Releases, sin meter un script en la shell**
 
 Si prefieres no pasar un script de internet por `sh` —y como costumbre, mejor no—, entra en
-[**Releases**](https://github.com/ElRaxy/sereno/releases/latest), descarga el fichero `sereno`
-desde el navegador y luego:
+[**Releases**](https://github.com/ElRaxy/sereno/releases/latest) y descarga desde el navegador
+`sereno` y `SHA256SUMS`. Comprueba que lo que has descargado es lo que publiqué y luego ponlo en su
+sitio:
 
 ```bash
-chmod +x ~/Downloads/sereno && mv ~/Downloads/sereno ~/.local/bin/
+cd ~/Downloads && shasum -a 256 --ignore-missing -c SHA256SUMS &&
+  mkdir -p ~/.local/bin && chmod +x sereno && mv sereno ~/.local/bin/
 ```
 
-Cada release lleva al lado un `SHA256SUMS`. Para comprobar que lo que has descargado es lo que
-publiqué:
-
-```bash
-cd ~/Downloads && shasum -a 256 -c SHA256SUMS      # sha256sum -c en Linux
-```
+En Linux es `sha256sum` en vez de `shasum -a 256`. `SHA256SUMS` lleva también `sereno-cuota`; `--ignore-missing` se lo salta si no lo has descargado.
 
 **Desde la página del repositorio**
 
@@ -405,6 +408,7 @@ GitHub. Es el mismo fichero que baja el instalador, en la versión que tenga `ma
 **Con git, si prefieres seguir los cambios**
 
 ```bash
+mkdir -p ~/.local/bin
 git clone https://github.com/ElRaxy/sereno.git && ln -s "$PWD/sereno/sereno" ~/.local/bin/sereno
 ```
 
@@ -536,7 +540,7 @@ sereno --json | jq -r '.sessions[] | .session_id'   # para pasárselos a `claude
 ```
 
 **`id` y `session_id` no son lo mismo, y conviene saber cuál quieres.** `id` es la **clave de la
-fila**: el nombre de la sesión de tmux en una viva (`cc-VanguardIA-90a6fb95`) y el uuid en una del
+fila**: el nombre de la sesión de tmux en una viva (`cc-storefront-90a6fb95`) y el uuid en una del
 historial — sirve para casar filas entre dos llamadas. `session_id` es el **id de la sesión de
 Claude**, el que se le pasa a `--resume`, y es `null` si la fila es de otro CLI. Iban mezclados en
 un solo campo hasta la 1.10.0, y en el selector eso significaba que la tecla que copia daba un
@@ -711,7 +715,7 @@ Se puede dejar puesto: `SERENO_SORT=spend`, o `-spend` para invertirlo.
 **Es un relevo, no una migración, y no puede ser otra cosa.** El contexto de una sesión de Claude
 vive en su transcript, con sus ids de herramienta; no hay formato que otro CLI pueda recoger y
 continuar. Lo que hace `c` es abrir una sesión **nueva** del otro CLI, plantada en el mismo
-directorio y la misma rama, con un briefing de dónde se quedó la de Claude:
+directorio, con un briefing de dónde se quedó la de Claude y en qué rama:
 
 ```
 Estás relevando a una sesión de Claude Code y continúas su trabajo — ERES tú esa sesión ahora, así
@@ -868,13 +872,13 @@ Hoy · desde las 05:00 · 5 sesiones en 4 proyectos
   la primera a las 10:07, la última a las 10:42
 
 por proyecto
-  VanguardIA                   4       ahora
+  storefront                   4       ahora
   sereno                       1       ahora
 
 a medias
   ● Mejora continua de Sereno              sereno          escribiendo          ahora   47%
-  ● Tienda de Shopify                      VanguardIA      escribiendo          ahora   33%
-  ○ Warp error review                      VanguardIA      te espera a ti    hace 37m   14%
+  ● Tienda de Shopify                      storefront      escribiendo          ahora   33%
+  ○ Warp error review                      storefront      te espera a ti    hace 37m   14%
 ```
 
 **El día empieza a las cinco de la mañana, no a medianoche.** Quien cierra a la una y media
@@ -887,7 +891,7 @@ normal toca menos de veinte. **`--hoy --usage`** añade lo que gastó cada proye
 tiempo activo— y eso sí lee los transcripts enteros:
 
 ```
-  VanguardIA                         2       ahora   89 respuestas · 37m
+  storefront                         2       ahora   89 respuestas · 37m
   sereno                             1       ahora   177 respuestas · 1h 01m
 ```
 
@@ -912,12 +916,12 @@ sesiones**.
   y 285 transcripts de subagentes, 436 KB
 
 por proyecto
-  VanguardIA                       442      3.4 GB
+  storefront                       442      3.4 GB
   y 56 proyectos más, 3.8 MB entre todos
 
 las que más pesan
-     85.2 MB  hace 25d  Rehacer la portada del atelier        445cdc22
-     84.9 MB  hace 20d  Continuar con el atelier              68e64cae
+     85.2 MB  hace 25d  Rehacer la portada del catálogo       445cdc22
+     84.9 MB  hace 20d  Continuar con el catálogo             68e64cae
      …
 
 102 de ellas (2,9 MB) ya no tienen sitio al que volver.
@@ -979,6 +983,8 @@ sereno --stop mi-rama     # Parada mi-rama.
 Para parar sesiones pero dejarlas **reanudables** en vez de archivarlas, usa `--stop-sel "idle"`.
 
 ### Restaurar tras un corte
+
+*De momento solo en `main`: la 1.43.0 no lo tiene.*
 
 `sereno --restore` (alias `--restaurar`) lee un snapshot escrito por una **herramienta externa**
 antes de un reinicio o corte de corriente. Sereno no crea estos snapshots ni restaura sesiones
@@ -1117,8 +1123,8 @@ hacer. Así que lo pregunta `sereno-cuota`, que escribe `~/.sereno/cuota.json`, 
 fichero como leería cualquier otro, sin enterarse de dónde salió. Lo ejecutas o no: sin fichero no hay
 celda en la cabecera, los tres campos `quota_*` de `--json` valen `null`, y no cambia nada más. Toma
 prestado el token OAuth que Claude Code ya tiene en tu llavero y no hace nada más con él — no lo
-refresca, no lo reescribe y no lo imprime — y si ha caducado te enseña la última lectura buena **con
-su edad**, en vez de un cero, que se leería como «no has gastado nada».
+refresca, no lo reescribe y no lo imprime — y si ha caducado te enseña la última lectura buena, **con
+su edad** cuando pasa de 15 minutos, en vez de un cero, que se leería como «no has gastado nada».
 
 Las de Codex, Gemini y Antigravity salen de sus propias carpetas de historial y se reabren con el
 `resume` de su CLI. **Kilo Code** es el raro: es un fork de opencode y guarda todas las sesiones
@@ -1198,7 +1204,8 @@ hace `cd` al directorio de la sesión (y **aborta** si ya no está, en vez de se
 `TMUX` del entorno (reenganchar es `tmux attach`, que dentro de tmux se niega con *sessions should
 be nested with care*) y **se borra antes del exec** — un fichero borrado sigue siendo legible por
 el descriptor que `sh` ya tiene abierto, así que el resto corre igual y el briefing no se queda en
-el disco. Vive en `~/.sereno/lanzar`, en `0700`, no en `/tmp`.
+el disco. Si la ventana no llega a abrirse, el guion sí se queda. Vive en `~/.sereno/lanzar`, en
+`0700`, no en `/tmp`.
 
 </details>
 
@@ -1261,8 +1268,9 @@ datetime, pathlib, sqlite3, unicodedata, uuid, traceback` y `curses`. No hay den
 Los únicos programas externos que llega a ejecutar son `ps` (memoria y ascendencia), `tmux` (listar y matar
 sesiones, y abrir una ventana por sesión), `open` (pasarle una sesión a Warp), `osascript` (una
 ventana de Terminal.app por sesión, y —bajo `--watch`— el aviso de escritorio), `defaults` (leer
-tu locale en macOS) y `notify-send` para ese mismo aviso fuera de macOS. Sin telemetría, sin
-analíticas, sin comprobación de actualizaciones.
+tu locale en macOS) y `notify-send` para ese mismo aviso fuera de macOS. `--restore` añade `sysctl`
+(cuándo arrancó la máquina) y, si lo tienes, `cmux` (recomponer sus ventanas; `SERENO_CMUX_BIN` dice cuál). `ENTER` sin Warp le
+deja tu terminal a `/bin/sh`. Sin telemetría, sin analíticas, sin comprobación de actualizaciones.
 
 **La orden que reabre una sesión la ejecuta tu terminal, no `sereno`** — Warp la escribe en una
 shell *interactiva*, donde mandan tus alias. Por eso el CLI entra con su ruta absoluta
@@ -1273,8 +1281,8 @@ el flag era `--allow-dangerously-skip-permissions`. El fichero de arranque decí
 
 Una cosa que conviene decir clara: un aviso de `--watch` mete el **título de la sesión** en el
 centro de notificaciones del sistema, que en una máquina compartida o mientras compartes
-pantalla es un sitio donde igual no lo quieres. El aviso lleva el título y el proyecto, nunca la
-conversación.
+pantalla es un sitio donde igual no lo quieres. El aviso lleva el título y el proyecto. Una sesión
+sin título propio lo saca de tu primer mensaje, así que ese texto también puede acabar ahí.
 
 `tests/test_sin_red.py` recorre el AST en cada vuelta de CI y falla si aparece un import de red,
 o un binario externo que no esté en esa lista. No hace falta que me creas: el test *es* la
@@ -1381,6 +1389,13 @@ tu máquina si borras el script.
 | `SERENO_CTX_MAX` | deducido | tope de contexto en tokens, cuando la cascada falla |
 | `SERENO_CTX_AVISO` | `80,90` | los porcentajes a los que avisa `--watch`. Un `0` apaga el aviso de contexto |
 | `SERENO_SORT` | `activity` | con qué orden abre el selector: `context`, `project`, `memory`, `spend`. Un `-` delante lo invierte |
+| `SERENO_MODELOS` | `opus,sonnet,haiku` | los modelos que rota la tecla `[m]` al reabrir o relevar. `por defecto` (sin flag) va siempre primero |
+| `SERENO_RELEVO` | extracto corto | qué lleva un relevo: `completo` para extractos más largos, `seco` para dejar fuera el título, el último prompt, la última respuesta y la ruta del transcript |
+| `SERENO_ARNES` | todos | el único CLI que se ofrece para un relevo: `codex`, `claude` o `gemini` |
+| `SERENO_LANZADOR` | pregunta | dónde se abren varias sesiones: `warp`, `iterm`, `kitty`, `tmux` o `terminal` |
+| `SERENO_JORNADA` | `5` | la hora a la que empieza el día para `--hoy` |
+| `SERENO_TMUX_AUTO` | apagado | `1` para que el selector corra dentro de tmux y los relevos se abran en la misma ventana |
+| `SERENO_KILO_DB` | la encuentra | la base de datos de Kilo Code que se lee |
 | `SERENO_TMUX_SOCK` | `claude-code` | qué socket de tmux se lee |
 | `SERENO_REGISTRY` | `~/.claude/warp-sessions` | dónde vive el registro opcional del lanzador |
 | `SERENO_BIN` | `~/.local/bin` | dónde deja el fichero `install.sh` |
@@ -1396,7 +1411,7 @@ SERENO_CTX_MAX=1000000 SERENO_LANG=en sereno
 
 ## 🧠 Sobre el código
 
-Un fichero, unas 3.200 líneas, solo librería estándar.
+Un fichero, solo librería estándar.
 
 Los comentarios están **en castellano** a propósito. Explican *por qué* está cada cosa como está,
 casi siempre nombrando el incidente que lo provocó, y traducirlos lo aplanaría a prosa genérica.
@@ -1437,7 +1452,7 @@ python3 tests/todos.py
 ```
 
 Es la misma entrada que usa el CI, así que no hay lista escrita a mano que se quede atrás: recoge
-la carpeta entera, imprime una línea por fichero y termina con la cuenta. Hoy son ochenta y tres tests,
+la carpeta entera, imprime una línea por fichero y termina con la cuenta. Hoy son ochenta y cuatro tests,
 y el CI los corre todos en macOS y Ubuntu contra Python 3.8, 3.12 y 3.13. Casi todos vigilan algo
 que falla **en silencio**, que es justo por lo que existen:
 
@@ -1517,8 +1532,8 @@ bump a un remoto de mentira y a un directorio local de assets — que es como `t
 ejerce el camino entero, empujón incluido, sin tocar la red.
 
 `release.sh` llama a `gh`, así que sale a la red — es una herramienta de mantenimiento y **no
-forma parte del programa publicado**. La release lleva un fichero, `sereno`, y `test_sin_red.py`
-cubre ese.
+forma parte del programa publicado**. La release lleva dos ficheros: `sereno`, que es el que
+cubre `test_sin_red.py`, y `sereno-cuota`, que va aparte porque sí abre una conexión.
 
 El GIF se regenera con `vhs demo.tape` ([vhs](https://github.com/charmbracelet/vhs)) — y mirando
 los fotogramas antes de commitearlos. Con `SERENO_DEMO=1` delante, siempre: el panel enseña

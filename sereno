@@ -529,7 +529,7 @@ def meta_by_tmux(vivas=None):
 #   "dir"   `rm -r <dir>`: se lleva por delante lo que cuelgue de ahi.
 #
 # El veredicto NO nace aqui. `hechos_colision()` constata y `nivel_colision()` compone,
-# que es la frontera que pide `.claude/rules/llm-decision-boundary.md`.
+# para que cada mitad se pueda probar sin la otra.
 
 # Cuanto atras cuenta un toque. Medido sobre 40 transcripts de esta maquina: las 80
 # lineas que `pulso()` ya lee abarcan entre 0,7 y 21 minutos segun lo hablador que sea
@@ -569,8 +569,8 @@ def raiz_repo(d):
     esto no necesita ninguno — es un `exists()` por nivel y una cache por carpeta.
 
     Distinguir repos importa mas de lo que parece. Medido el 2026-08-26 con dos
-    sesiones commiteando a la vez: una en `~/Desktop/VanguardIA` y otra en
-    `.../src/Anubis/seo-guardian`, que vive DENTRO pero es repo propio. Sin subir a
+    sesiones commiteando a la vez: una en un monorepo y otra en una carpeta de dentro
+    que es repo propio. Sin subir a
     buscar el `.git` las dos habrian figurado compartiendo indice.
     """
     if not d or DEMO:
@@ -1439,7 +1439,7 @@ def id_sesion(r):
     """El id de la sesion de CLAUDE, o "" si no consta.
 
     No es lo mismo que `r["name"]`, y confundirlos era el bug: `name` es la clave de la
-    fila —el nombre de la sesion de tmux (`cc-VanguardIA-90a6fb95`) en una viva, y el
+    fila —el nombre de la sesion de tmux (`cc-storefront-90a6fb95`) en una viva, y el
     uuid en una del historial—, asi que la misma etiqueta ensenaba dos cosas distintas
     y la de tmux no sirve para `claude --resume`.
 
@@ -3225,10 +3225,10 @@ def pestanas_de(rows, modelo=None):
 # `codex [OPTIONS] [PROMPT]` -- "Optional user prompt to start the session", verificado
 # contra `codex --help` el 2026-08-28. Anadir otro es una linea AQUI, pero antes hay que
 # comprobar en su `--help` como se le pasa un prompt inicial y que abra sesion
-# INTERACTIVA: `gemini` no esta instalado en esta maquina, asi que no se pone a ojo.
+# INTERACTIVA: no se pone a ojo.
 # El relevo arranca el destino en Bypass Permissions POR DEFECTO. Es una accion
-# explicita de Alex —marca sesiones y pulsa `c`—, no un agente autonomo suelto: el
-# receptor debe seguir el trabajo sin frenar en cada permiso. El flag va EXPLICITO
+# explicita de quien marca sesiones y pulsa `c`, no un agente autonomo suelto: el
+# receptor debe seguir el trabajo sin frenar en cada permiso, y el cuadro lo avisa. El flag va EXPLICITO
 # aqui, no por un alias del `.zshrc` (justo lo que reviento el 2026-09-01), y despues
 # de la ruta del binario para que siga siendo el primer token (test_binario_no_alias).
 # Flags verificados contra `--help` el 2026-09-03:
@@ -7642,7 +7642,7 @@ def _T():
         "relay": "relevar",
         "{n} resumable session(s):": "{n} sesión(es) reanudables:",
         "{n} running something right now": "{n} ejecutando ahora mismo",
-        "{n} session(s) closed. Their history is still on disk: `claude-sessions --list` won't list them again, but `claude --resume <id>` brings them back.": "{n} sesión(es) cerradas. Su historial sigue en disco: `claude-sessions --list` no las volverá a listar, pero `claude --resume <id>` las recupera.",
+        "{n} session(s) closed. Their history is still on disk: `{p} --list` won't list them again, but `claude --resume <id>` brings them back.": "{n} sesión(es) cerradas. Su historial sigue en disco: `{p} --list` no las volverá a listar, pero `claude --resume <id>` las recupera.",
         "{n} working": "{n} trabajando",
         "{t} ago": "hace {t}",
         "{t} on the same tool: it may be stuck": "lleva {t} en la misma herramienta: puede estar colgada",
@@ -7957,8 +7957,7 @@ def corte_jornada(ahora=None):
 def jornada(corte=None, ahora=None):
     """Hechos de lo tocado desde que empezo el dia. Observa; no juzga y no formatea.
 
-    Igual que `peso_historial`, y por lo mismo (`.claude/rules/llm-decision-boundary`):
-    aqui solo salen cifras y enums, y quien decide que pintar es `cmd_hoy`. El filtro por
+    Igual que `peso_historial`: aqui solo salen cifras y enums, y quien decide que pintar es `cmd_hoy`. El filtro por
     mtime va ANTES de abrir nada: de 877 transcripts, un dia normal toca menos de veinte,
     y leer la cola de los otros 857 para tirarla seria el barrido que `sesiones_de_disco`
     ya evita.
@@ -8217,9 +8216,8 @@ def flags_desconocidos(argv):
 
 def arranque_restore():
     """El corte es el arranque del kernel, nunca la hora de abrir sereno."""
-    orden = ["sysctl", "-n", "kern.boottime"]
     try:
-        r = subprocess.run(orden, capture_output=True, text=True, timeout=5)
+        r = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True, timeout=5)
         m = re.search(r"\bsec\s*=\s*(\d+)", r.stdout)
         return int(m.group(1)) if r.returncode == 0 and m else None
     except (OSError, subprocess.TimeoutExpired):
@@ -8949,8 +8947,8 @@ def main():
             return reopen(sel)
         n = stop_rows(sel, forget=True)
         print("\n" + _("{n} session(s) closed. Their history is still on disk:"
-                        " `claude-sessions --list` won't list them again, but"
-                        " `claude --resume <id>` brings them back.", n=n))
+                        " `{p} --list` won't list them again, but"
+                        " `claude --resume <id>` brings them back.", n=n, p=PROG))
         return 0
 
     # ── sin tmux vivo: quedan las que murieron de verdad (o son pre-tmux) ──

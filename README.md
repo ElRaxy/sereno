@@ -394,6 +394,12 @@ much of your plan you have spent and writes `~/.sereno/cuota.json`, which `seren
 like any other file. It is a separate program on purpose: `sereno` makes no network calls and
 that one does. You never have to run it; without it there is simply no quota cell.
 
+> **This page describes `main`.** Homebrew and Releases give you 1.43.0, which does not have what
+> the [changelog](CHANGELOG.md) lists under *Unreleased*: `--restore`, the live Codex rows, and the
+> fixes to `--stop`, `--find` and the handover. In 1.43.0 `--stop my` also closes `my-branch`, and
+> the handover box does not say that Codex and Claude start without asking for permission. The
+> one-liner and *With git* give you `main`.
+
 **With Homebrew**
 
 ```bash
@@ -412,19 +418,16 @@ curl -fsSL https://raw.githubusercontent.com/ElRaxy/sereno/main/install.sh | sh
 **From the Releases page, no piping into a shell**
 
 If you'd rather not pipe a script from the internet into `sh` — and you shouldn't, as a habit —
-go to [**Releases**](https://github.com/ElRaxy/sereno/releases/latest), download the `sereno`
-asset in your browser, and then:
+go to [**Releases**](https://github.com/ElRaxy/sereno/releases/latest) and download the `sereno`
+and `SHA256SUMS` assets in your browser. Check that what you downloaded is what I published, and
+then move it into place:
 
 ```bash
-chmod +x ~/Downloads/sereno && mv ~/Downloads/sereno ~/.local/bin/
+cd ~/Downloads && shasum -a 256 --ignore-missing -c SHA256SUMS &&
+  mkdir -p ~/.local/bin && chmod +x sereno && mv sereno ~/.local/bin/
 ```
 
-Each release ships a `SHA256SUMS` file next to it. To check what you downloaded is what I
-published:
-
-```bash
-cd ~/Downloads && shasum -a 256 -c SHA256SUMS      # sha256sum -c on Linux
-```
+On Linux it is `sha256sum` instead of `shasum -a 256`. `SHA256SUMS` also lists `sereno-cuota`; `--ignore-missing` skips it if you didn't download it.
 
 **From the repository page**
 
@@ -434,6 +437,7 @@ button. It's the same file the installer fetches, at whatever `main` says today.
 **With git, if you'd rather follow along**
 
 ```bash
+mkdir -p ~/.local/bin
 git clone https://github.com/ElRaxy/sereno.git && ln -s "$PWD/sereno/sereno" ~/.local/bin/sereno
 ```
 
@@ -571,7 +575,7 @@ it reads `1`, a script written today keeps reading the same fields. A test refus
 disappear without the number moving with it.
 
 **`id` and `session_id` are not the same thing, and it is worth knowing which you want.** `id` is
-the **row key**: the tmux session name for a live one (`cc-VanguardIA-90a6fb95`) and the uuid for
+the **row key**: the tmux session name for a live one (`cc-storefront-90a6fb95`) and the uuid for
 one from history — good for matching rows across two calls. `session_id` is the **Claude session
 id**, the one `--resume` takes, and it is `null` when the row belongs to another CLI. They were
 mixed into one field until 1.10.0, and in the picker that meant the copy key handed you a tmux
@@ -745,7 +749,7 @@ You can leave it on: `SERENO_SORT=spend`, or `-spend` to invert it.
 **This is a handover, not a migration, and it cannot be anything else.** A Claude session's
 context lives in its own transcript, with its own tool-call ids; there is no format that another
 CLI can pick up and continue. What `c` does is open a **new** session of the other CLI, standing
-in the same directory and branch, with a briefing of where the Claude one got to:
+in the same directory, with a briefing of where the Claude one got to and on which branch:
 
 ```
 You are taking over a Claude Code session and continuing its work — you ARE this session now, so
@@ -901,13 +905,13 @@ Today · since 05:00 · 5 sessions in 4 projects
   first at 10:07, last at 10:42
 
 by project
-  VanguardIA                   4         now
+  storefront                   4         now
   sereno                       1         now
 
 still open
-  ● Mejora continua de Sereno              sereno          writing                now   47%
-  ● Shopify store                          VanguardIA      writing                now   33%
-  ○ Warp error review                      VanguardIA      waiting on you     37m ago   14%
+  ● Document the restore flag              sereno          writing                now   47%
+  ● Shopify store                          storefront      writing                now   33%
+  ○ Warp error review                      storefront      waiting on you     37m ago   14%
 ```
 
 **The day starts at five in the morning, not at midnight.** Someone closing at half past one is
@@ -920,7 +924,7 @@ a normal day touches fewer than twenty. **`--hoy --usage`** adds what each proje
 and active time — and that does read whole transcripts:
 
 ```
-  VanguardIA                         2         now   89 replies · 37m
+  storefront                         2         now   89 replies · 37m
   sereno                             1         now   177 replies · 1h 01m
 ```
 
@@ -945,12 +949,12 @@ turned out to be **3.4 GB across 595 sessions**, with 3,464 MB of it in a single
   plus 285 subagent transcripts, 436 KB
 
 by project
-  VanguardIA                       442      3.4 GB
+  storefront                       442      3.4 GB
   and 56 more projects, 3.8 MB between them
 
 the heaviest sessions
-     85.2 MB  25d ago  Rebuild the atelier landing page       445cdc22
-     84.9 MB  20d ago  Continue with the atelier              68e64cae
+     85.2 MB  25d ago  Rebuild the catalog landing page       445cdc22
+     84.9 MB  20d ago  Continue with the catalog              68e64cae
      …
 
 102 of them (2.9 MB) have no place to go back to.
@@ -1012,6 +1016,8 @@ sereno --stop my-branch   # Stopped my-branch.
 To stop sessions but leave them **resumable** instead of archiving them, use `--stop-sel "idle"`.
 
 ### Restore after a crash
+
+*Only in `main` for now: 1.43.0 does not have it.*
 
 `sereno --restore` (alias `--restaurar`) reads a snapshot written by an **external tool**
 before a restart or power cut. Sereno does not create these snapshots and never restores
@@ -1145,8 +1151,8 @@ Anthropic, and asking costs a connection — which `sereno` does not make and, t
 with no file there is no cell in the header, the three `quota_*` fields of `--json` are `null`, and
 nothing else changes. It borrows the OAuth token Claude Code already keeps in your keychain and does
 nothing else with it — it never refreshes it, never writes it back, never prints it — and when the
-token has expired you get the last good reading **with its age** rather than a zero, which would
-read as "you have used nothing".
+token has expired you get the last good reading, **with its age** once it is more than 15 minutes old,
+rather than a zero, which would read as "you have used nothing".
 
 Codex, Gemini and Antigravity come from their own history directories and reopen with their own
 `resume` command. **Kilo Code** is the odd one out: it is a fork of opencode and keeps every
@@ -1228,7 +1234,8 @@ different suit. The script `cd`s to the session's directory (and **aborts** if i
 than carrying on in `~`), unsets `TMUX` (reattaching is `tmux attach`, which inside tmux refuses
 with *sessions should be nested with care*), and **deletes itself before the exec** — a deleted
 file is still readable through the descriptor `sh` already holds, so the rest runs anyway and the
-briefing does not stay on disk. It lives in `~/.sereno/lanzar`, `0700`, not in `/tmp`.
+briefing does not stay on disk. If the window never opens, the script does stay. It lives in
+`~/.sereno/lanzar`, `0700`, not in `/tmp`.
 
 </details>
 
@@ -1289,7 +1296,9 @@ datetime, pathlib, sqlite3, unicodedata, uuid, traceback` and `curses`. There is
 The only external programs it ever runs are `ps` (memory and process ancestry), `tmux` (list and kill sessions, and
 open a window per session), `open` (hand a session to Warp), `osascript` (a Terminal.app window
 per session, and — under `--watch` — the desktop alert), `defaults` (read your macOS locale) and
-`notify-send` for that same alert off macOS. No telemetry, no analytics, no
+`notify-send` for that same alert off macOS. `--restore` adds `sysctl` (when the machine booted)
+and, if you have it, `cmux` (rebuild its workspaces; `SERENO_CMUX_BIN` says which one). `ENTER` without Warp hands your terminal to
+`/bin/sh`. No telemetry, no analytics, no
 update check, nothing phoning home.
 
 **The command that reopens a session is run by your terminal, not by `sereno`** — Warp writes
@@ -1301,7 +1310,8 @@ and `ps` said otherwise.
 
 One thing worth saying plainly: a `--watch` alert puts the **session title** into your system's
 notification centre, which on a shared or screen-shared machine is a place you may not want it.
-The alert carries the title and the project, never the conversation.
+The alert carries the title and the project. A session with no title of its own takes it from your
+first message, so that text can end up there too.
 
 `tests/test_sin_red.py` walks the AST on every CI run and fails if a networking import appears,
 or if a new external binary shows up that isn't on that list. You don't have to take my word
@@ -1411,6 +1421,12 @@ you deleting the script.
 | `SERENO_CTX_AVISO` | `80,90` | the percentages `--watch` alerts on. `0` turns the context alert off |
 | `SERENO_SORT` | `activity` | which sort the picker opens on: `context`, `project`, `memory`, `spend`. A `-` in front inverts it |
 | `SERENO_MODELOS` | `opus,sonnet,haiku` | the models the `[m]` toggle cycles when reopening or handing over. `default` (no flag) is always first |
+| `SERENO_RELEVO` | short extract | what a handover carries: `completo` for longer extracts, `seco` to leave out the title, the last prompt, the last reply and the transcript path |
+| `SERENO_ARNES` | all | the only CLI to offer for a handover: `codex`, `claude` or `gemini` |
+| `SERENO_LANZADOR` | asks | where several sessions open: `warp`, `iterm`, `kitty`, `tmux` or `terminal` |
+| `SERENO_JORNADA` | `5` | the hour the day starts for `--hoy` |
+| `SERENO_TMUX_AUTO` | off | `1` to run the picker inside tmux, so handovers open in the same window |
+| `SERENO_KILO_DB` | found | the Kilo Code database to read |
 | `SERENO_TMUX_SOCK` | `claude-code` | which tmux socket to read |
 | `SERENO_REGISTRY` | `~/.claude/warp-sessions` | where the optional launcher registry lives |
 | `SERENO_BIN` | `~/.local/bin` | where `install.sh` puts the file |
@@ -1426,7 +1442,7 @@ SERENO_CTX_MAX=1000000 SERENO_LANG=en sereno
 
 ## 🧠 Notes on the source
 
-One file, about 3,200 lines, standard library only.
+One file, standard library only.
 
 **The comments are in Spanish.** They explain *why* each decision is the way it is, usually
 naming the incident that caused it, and translating that would flatten it into generic prose.
@@ -1469,7 +1485,7 @@ python3 tests/todos.py
 ```
 
 That is the same entry point CI uses, so there is no hand-written list to fall out of sync: it
-collects the whole folder, prints a line per file and ends with the count. There are eighty-three tests
+collects the whole folder, prints a line per file and ends with the count. There are eighty-four tests
 today, and CI runs every one of them on macOS and Ubuntu across Python 3.8, 3.12 and 3.13. Most
 guard against something that fails **silently**, which is why they exist at all:
 
@@ -1558,8 +1574,8 @@ the bump at a throwaway remote and a local directory of assets — which is how 
 exercises the whole path, push included, without touching the network.
 
 `release.sh` calls `gh`, so it reaches the network — it is a maintainer tool and **is not part of
-the published program**. The release ships one file, `sereno`, and `test_sin_red.py` covers that
-one.
+the published program**. The release ships two files: `sereno`, which `test_sin_red.py` covers, and
+`sereno-cuota`, which is separate because it does open a connection.
 
 Regenerate the demo with `vhs demo.tape` ([vhs](https://github.com/charmbracelet/vhs)) — and
 look at the frames before you commit them. `SERENO_DEMO=1` first, always: the panel shows real

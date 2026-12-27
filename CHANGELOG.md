@@ -37,11 +37,16 @@
   en tmux ya no se cuentan ni se archivan, y `--stop-all` archiva su entrada como decía el README.
 - `r` vuelve a reabrir sesiones huérfanas. Desde que pregunta dónde abrirlas y con qué modelo,
   el selector se cerraba con «sin cambios».
+- Una entrada del registro con un carácter cortado ya no impide abrir Sereno. La escribe un lanzador que use
+  `printf %q` con el bash de macOS, que parte la «í» y los emojis (#111).
 - `--find` encuentra palabras con tilde o eñe en mayúscula («Índice», «ESPAÑA»).
 - `--demo --disk` enseñaba títulos y proyectos de verdad, y `--demo` tu cuota. Las órdenes que solo leen el
   historial real (`--disk`, `--hoy`, `--find`, `--restore`) dicen en la demo que no tienen.
 - Los README dicen qué se pierde sin tmux: además de la memoria, cerrar sesiones y ver las que
   llevan más de 90 segundos esperándote, que pasan al historial (`TAB`).
+- README, README.es y SECURITY: la descarga se verifica antes de moverla, faltaban `sysctl` y
+  `cmux` entre los programas que se lanzan, `sereno-cuota` en SECURITY y seis variables en la
+  tabla. `test_sin_red.py` ve ahora los programas que van en una variable.
 
 ## 1.43.0
 
@@ -1056,7 +1061,7 @@ by project
   sereno                             1         now
 
 still open
-  ● SEO maratelierdeestilo.com and Treatwell  writing            now   35%
+  ● Shopify store                             writing            now   35%
   ○ Warp error review                         waiting on you 35m ago   14%
 ```
 
