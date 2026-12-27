@@ -714,8 +714,9 @@ continuar. Lo que hace `c` es abrir una sesión **nueva** del otro CLI, plantada
 directorio y la misma rama, con un briefing de dónde se quedó la de Claude:
 
 ```
-Vienes a relevar a una sesión de Claude Code. No tienes su historial:
-esto es todo lo que se sabe de ella.
+Estás relevando a una sesión de Claude Code y continúas su trabajo — ERES tú esa sesión ahora, así
+que sigue donde la dejó en vez de empezar de cero. Lo que viene es dónde iba. Su transcripción
+completa está en disco si necesitas más.
 
   proyecto: /Users/tu/code/checkout-api
   rama: feat/webhooks
@@ -727,15 +728,29 @@ esto es todo lo que se sabe de ella.
     ✗  34s  Bash · pytest tests/webhooks -x -q
     ◐   1m  Bash · pytest tests/webhooks -x -q
 
-Oriéntate en ese directorio antes de tocar nada.
+  lo último que se le pidió:
+    El webhook de Stripe reintenta sin parar cuando falla la escritura en la base de datos.
+
+  lo último que dijo:
+    Lo tengo: el handler solo confirma después de escribir.
+
+  su transcripción completa está aquí — léela para tener toda la historia antes de seguir:
+    /Users/tu/.claude/projects/-Users-tu-code-checkout-api/<id>.jsonl
+
+Oriéntate primero en ese directorio y luego sigue con el trabajo de arriba.
 ```
 
-Solo hechos. **Ahí no va ningún prompt ni ninguna respuesta tuya**, y no es remilgo: el briefing
-viaja dentro de la launch configuration de Warp, que se queda en el disco en
-`~/.warp/launch_configurations/`. Meter la conversación de un cliente en un fichero es una
-decisión, así que se pide y nunca es lo que pasa por defecto. `SERENO_RELEVO=completo` la deja
-puesta, y la tecla `k` del cuadro de abajo la enciende para un relevo suelto — una variable de
-entorno no es una forma de ofrecer algo.
+**Ahí van tu último prompt y la última respuesta**, hasta 1.000 caracteres de cada uno, y la ruta
+del transcript con el encargo de leerlo. La tecla `k` del cuadro de abajo lo sube a 4.000 para un
+relevo suelto y `SERENO_RELEVO=completo` lo hace siempre. `SERENO_RELEVO=seco` deja fuera las tres
+cosas y el título, porque una sesión sin título propio lo saca de uno de sus primeros mensajes. Las
+llamadas a herramientas se quedan, con sus órdenes y nombres de fichero. Donde más importa es con Warp: ahí el briefing viaja dentro de
+`~/.warp/launch_configurations/claude-relevo.yaml`, que se queda en el disco y solo puedes leer tú.
+
+**La sesión nueva no pregunta antes de actuar.** Codex arranca con
+`--dangerously-bypass-approvals-and-sandbox` y Claude con `--permission-mode bypassPermissions`,
+use lo que use la sesión de origen. Gemini arranca con sus valores por defecto. El cuadro lo dice
+junto a Codex y a Claude.
 
 `c` abre ese cuadro en vez de lanzar de golpe:
 
@@ -747,8 +762,11 @@ Entregar 3 sesiones a:
 · Migrate CI to reusable workflows
 
 [1] codex   [2] claude
-    gemini, antigravity, kilo — sin comprobar cómo se le pasa un prompt
-[k] incluir la conversación: no
+    codex — sin sandbox ni permisos
+    claude — sin pedir permisos
+    gemini — no instalado
+    antigravity, kilo — sin comprobar cómo se le pasa un prompt
+[k] extracto corto del último prompt y respuesta, y la ruta del transcript
 [m] modelo: por defecto
 [w] abrirlas en: tmux
 
@@ -762,8 +780,8 @@ cancela.
 `m` rota el modelo con el que arranca la sesión nueva — `por defecto` (no pasar flag) más lo que
 liste `SERENO_MODELOS` (`opus,sonnet,haiku` de fábrica). Solo aparece cuando hay entre qué elegir
 y el destino sabe recibir modelo: `claude --model <m>` y `codex -m <m>`, verificados contra cada
-`--help`; `gemini` se queda fuera por lo mismo que arriba. La elección **no** persiste entre
-arranques —un modelo elegido un día y todavía puesto al siguiente es una sorpresa—; solo la
+`--help`; `gemini` arranca con el suyo, porque su flag no está comprobado. La elección **no**
+persiste entre arranques —un modelo elegido un día y todavía puesto al siguiente es una sorpresa—; solo la
 variable de entorno se queda. **Reabrir una sesión parada de Claude con otro modelo la bifurca**
 (`--fork-session`): el transcript viejo se queda como estaba y la sesión nueva arranca con id
 propio. Sin eso, un mismo transcript llevaría dos modelos dentro, y de ahí es de donde sereno lee
@@ -778,8 +796,7 @@ siempre, y empezar cada vez por el primero de la lista es hacerle teclear lo mis
 Los CLI que **no** se pueden ofrecer salen en gris en vez de esconderse — con uno solo instalado
 no habría forma de enterarse de que esto va con más. Van agrupados por su motivo, y los dos no son
 el mismo: *no instalado* se arregla instalándolo, y *sin comprobar cómo se le pasa un prompt* pide
-que alguien confirme en el `--help` de ese CLI cómo se le da el prompt inicial. Esa es la regla que
-mantiene a `gemini` fuera de la tabla, no un olvido.
+que alguien confirme en el `--help` de ese CLI cómo se le da el prompt inicial.
 
 Una sesión cuyo directorio ya no existe **se queda fuera** en vez de arrancar en `~`: un relevo
 que empieza en el sitio equivocado parece que ha funcionado. La comprobación exige ruta
@@ -800,9 +817,9 @@ rollout legible se queda con el directorio vacío en vez de heredar el de la vec
 fuera del relevo como cualquier otra fila sin sitio donde plantarse.
 
 Solo se ofrecen los CLI que estén de verdad en tu `PATH`. Hoy la tabla tiene `codex`
-(`codex [PROMPT]`) y `claude` (`claude [PROMPT]`), que abren sesión interactiva con un prompt
-inicial, comprobado en el `--help` de cada uno; añadir otro es una línea, pero antes hay que
-verificar su flag en vez de suponerlo — que es por lo que `gemini` no está.
+(`codex [PROMPT]`), `claude` (`claude [PROMPT]`) y `gemini` (`gemini -i <prompt>`), que abren
+sesión interactiva con un prompt inicial, comprobado en el `--help` de cada uno; añadir otro es una
+línea, pero antes hay que verificar su flag en vez de suponerlo.
 
 ### `--now`
 
@@ -1197,8 +1214,8 @@ oído hablar, en una máquina a la que has entrado por SSH.
   este para ver qué está haciendo.
 - **escribir en un transcript, ni en nada que sea de una sesión.** Mata los procesos que le marques,
   y esa es toda la destrucción que lleva dentro.
-- **mandar nada a ninguna parte.** No tiene una sola línea de red, y un test del CI tumba la build
-  si aparece alguna.
+- **abrir una conexión.** `sereno` no tiene una sola línea de red, y un test del CI tumba la build
+  si aparece alguna. Lo que un relevo le pasa a otro agente está en *Privacidad*.
 - **preguntarle a un modelo qué le parece.** Cada estado lo compone el código a partir de hechos
   tipados.
 
@@ -1225,8 +1242,17 @@ respuesta directa, no una promesa:
 
 **`sereno` no tiene una sola línea de red.** Ni `socket`, ni `urllib`, ni `requests` — la lista
 entera de imports es `base64, os, stat, sys, json, re, shlex, shutil, subprocess, time,
-datetime, pathlib, sqlite3, unicodedata, uuid, traceback` y `curses`. Nada de lo que lee puede salir de tu máquina, porque no hay dentro
-nada capaz de mandar nada a ningún sitio.
+datetime, pathlib, sqlite3, unicodedata, uuid, traceback` y `curses`. No hay dentro nada capaz de abrir una conexión.
+
+**Dos programas que no son `sereno` sí usan la red:**
+
+- **El agente al que le entregas una sesión.** `c` le pasa el proyecto, el título, las últimas
+  llamadas a herramientas, el último prompt, la última respuesta y la ruta del transcript, con el
+  encargo de leerlo. Ese agente trabaja con su proveedor, así que todo eso puede acabar allí.
+  `SERENO_RELEVO=seco` deja fuera el título, el prompt, la respuesta y la ruta.
+- **`sereno-cuota`**, que se instala al lado y solo corre si lo lanzas tú. Le pregunta a Anthropic
+  cuánto llevas gastado de tu plan, con el token de Claude Code. No manda texto de tus
+  conversaciones.
 
 Los únicos programas externos que llega a ejecutar son `ps` (memoria y ascendencia), `tmux` (listar y matar
 sesiones, y abrir una ventana por sesión), `open` (pasarle una sesión a Warp), `osascript` (una

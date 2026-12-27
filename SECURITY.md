@@ -22,7 +22,10 @@ Most of it is reading, but not all of it, so here is the whole list.
 - `~/.claude/warp-sessions/` (override with `SERENO_REGISTRY`). Its own registry of live
   sessions, the archive it moves closed entries into, and a `preferencias.json` holding your
   sort order and the launcher you last chose. Nothing else lives there.
-- `~/.warp/launch_configurations/*.yaml`, a launch file for Warp when reopening tabs.
+- `~/.warp/launch_configurations/*.yaml`, a launch file for Warp when reopening tabs. It stays
+  there. After a handover (`c`) it holds the briefing: by default the last prompt, the last reply
+  and the path of the transcript. It is `0600`, and `SERENO_RELEVO=seco` leaves
+  those three and the title out, not the tool calls.
 - `~/.sereno/lanzar/lanza-*.sh`, a throwaway script per tab when the tabs go to tmux or
   Terminal.app, which take the command as one string. Outside `/tmp` on purpose: a handover
   briefing carries conversation text, and `/tmp` is readable by every user on the machine.
@@ -41,7 +44,14 @@ Most of it is reading, but not all of it, so here is the whole list.
   file read `claude --resume <id>` and `ps` read otherwise. `tests/test_binario_no_alias.py`
   fakes the `PATH` and fails if any of the three places that compose a command drops back to
   the bare name.
-- The processes you mark with SPACE get killed when you press `x`. Only those.
+- A handover (`c`) starts a new agent that does not ask before acting: Codex with
+  `--dangerously-bypass-approvals-and-sandbox`, Claude with
+  `--permission-mode bypassPermissions`. The box you confirm says so. Gemini gets no such flag.
+  What it is given can reach that agent's provider; `SERENO_RELEVO=seco` gives it less.
+  It goes as an argument of that program, so other users of the machine may see it in `ps` while
+  the new session is open.
+- It closes the sessions you mark with SPACE when you press `x`, and the ones you name with
+  `--stop`, `--stop-all`, `--close-sel` or `--stop-sel`. No others.
 
 `tests/test_sin_red.py` walks the source and fails the build if a binary outside that list
 shows up, or if anything opens a socket. There is no telemetry, no update check and no

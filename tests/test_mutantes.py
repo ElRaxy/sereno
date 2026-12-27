@@ -179,7 +179,7 @@ MUTANTES = [
     # estaba haciendo — el fallo que se vio relevando Codex a Claude. Por defecto va;
     # `SERENO_RELEVO=seco` es la unica salida, para trabajo de cliente.
     ("el briefing deja de llevar el ultimo intercambio por defecto",
-     '    if _env("RELEVO") != "seco":', '    if False:',
+     '    if not seco:', '    if False:',
      "test_relevo.py"),
     # Y leer a Codex es lo que hace que el briefing DESDE Codex no salga vacio: sin la
     # ultima respuesta, el receptor no tiene el plan ni el siguiente paso.
@@ -478,12 +478,12 @@ MUTANTES = [
      "    if len(hay_donde) > 1:", "    if hay_donde:",
      "test_cuadros_de_eleccion.py"),
     ("relevo: el toggle se pinta igual activo que apagado",
-     '                           v=_("yes") if con_conv else _("no")), 7 if con_conv else 4))',
-     '                           v=_("yes") if con_conv else _("no")), 7))',
+     '                7 if con_conv and not seco else 4))',
+     '                7))',
      "test_cuadros_de_eleccion.py"),
     ("relevo: no se avisa de que la conversacion se escribe a disco",
+     '    if donde == "warp" and not seco:\n        out.append(("    " + _("it is written to Warp\'s config, on disk"), 2))',
      '    if con_conv:\n        out.append(("    " + _("it is written to Warp\'s config, on disk"), 2))',
-     '    if False:\n        out.append(("    " + _("it is written to Warp\'s config, on disk"), 2))',
      "test_cuadros_de_eleccion.py"),
     ("relevo: el titulo no se recorta y estira el cuadro",
      '        out.append(("\\u00b7 " + recorta(r.get("title_full") or r.get("name") or "",\n                                        ancho - 6), 0))\n    if len(sel) > tope:\n        out.append(("  " + _("and {n} more", n=len(sel) - tope), 4))\n    out.append(("", 0))\n    out.append(("   ".join',

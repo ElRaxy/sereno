@@ -23,6 +23,14 @@
   también de las cientos de sesiones tmux ya cerradas; ahora solo de las vivas.
 - Una sesión de disco salía en `--json` sin título, rama ni modelo: la caché servía
   la lectura ligera a la pasada fina hecha en el mismo segundo.
+- El cuadro del relevo (`c`) dice qué destino arranca sin pedir permisos y cuánto de la
+  conversación viaja: ponía «incluir la conversación: no» y el briefing llevaba igual el
+  último prompt y la última respuesta. README y SECURITY decían lo mismo y quedan corregidos.
+- `SERENO_RELEVO=seco` tampoco manda el título, que sin uno propio sale de un mensaje tuyo, ni la frase
+  que decía al agente que la transcripción está en disco.
+- El briefing solo se escribe en `~/.warp/launch_configurations/` cuando el relevo se abre
+  en Warp, y con permisos `0600`. Con tmux o Terminal.app quedaba ahí sin que nadie lo
+  leyera; un `claude-relevo.yaml` de una versión anterior se puede borrar.
 
 ## 1.43.0
 

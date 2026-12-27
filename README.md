@@ -748,8 +748,9 @@ CLI can pick up and continue. What `c` does is open a **new** session of the oth
 in the same directory and branch, with a briefing of where the Claude one got to:
 
 ```
-You are taking over from a Claude Code session. You do not have its history:
-what follows is everything that is known about it.
+You are taking over a Claude Code session and continuing its work — you ARE this session now, so
+pick up where it left off instead of starting over. What follows is where it was. Its full
+transcript is on disk if you need more.
 
   project: /Users/you/code/checkout-api
   branch: feat/webhooks
@@ -761,14 +762,29 @@ what follows is everything that is known about it.
     ✗  34s  Bash · pytest tests/webhooks -x -q
     ◐   1m  Bash · pytest tests/webhooks -x -q
 
-Get your bearings in that directory before touching anything.
+  last thing asked of it:
+    The Stripe webhook handler retries forever when the DB write fails.
+
+  last thing it said:
+    Found it: the handler acks only after the write.
+
+  its full transcript is here — read it for the whole story before you keep going:
+    /Users/you/.claude/projects/-Users-you-code-checkout-api/<id>.jsonl
+
+First get your bearings in that directory, then carry on the work above.
 ```
 
-Facts only. **No prompt and no reply of yours goes in there**, and that is not squeamishness: the
-briefing travels inside Warp's launch configuration, which stays on disk in
-`~/.warp/launch_configurations/`. Putting a client's conversation in a file is a decision, so it
-is asked for and never the default. `SERENO_RELEVO=completo` sets it, and `k` in the box below
-toggles it for one handover — an environment variable is not a way to offer something.
+**Your last prompt and the last reply go in there**, up to 1,000 characters each, with the path of
+the transcript and a request to read it. `k` in the box below raises that to 4,000 for one handover
+and `SERENO_RELEVO=completo` does it every time. `SERENO_RELEVO=seco` leaves those three and the
+title out, because a session with no title of its own takes it from one of its first messages. The
+tool calls stay, with the commands and file names in them. It matters most with Warp: there the briefing travels inside
+`~/.warp/launch_configurations/claude-relevo.yaml`, which stays on disk, readable only by you.
+
+**The new session does not ask before acting.** Codex starts with
+`--dangerously-bypass-approvals-and-sandbox` and Claude with
+`--permission-mode bypassPermissions`, whatever the original session was using. Gemini starts with
+its own defaults. The box says so next to Codex and Claude.
 
 `c` opens that box rather than launching straight away:
 
@@ -780,8 +796,11 @@ Hand over 3 sessions to:
 · Migrate CI to reusable workflows
 
 [1] codex   [2] claude
-    gemini, antigravity, kilo — not checked how to seed it
-[k] include the conversation: no
+    codex — no sandbox, no approvals
+    claude — no permission prompts
+    gemini — not installed
+    antigravity, kilo — not checked how to seed it
+[k] short extract of the last prompt and reply, plus the transcript path
 [m] model: default
 [w] open them in: tmux
 
@@ -794,8 +813,8 @@ row: with a mixed selection both appear, because some row can go to each. Any ot
 `m` cycles the model the new session starts with — `default` (pass no flag) plus whatever
 `SERENO_MODELOS` lists (`opus,sonnet,haiku` out of the box). It only shows when there is something
 to choose and the destination knows how to take a model: `claude --model <m>` and `codex -m <m>`,
-verified against each `--help`; `gemini` is left out for the same reason it is left out above. The
-choice does **not** stick between runs — a model picked one day and still set the next is a
+verified against each `--help`; `gemini` starts with its own model, because its flag has not been
+checked. The choice does **not** stick between runs — a model picked one day and still set the next is a
 surprise; the environment variable is the only thing that persists. **Reopening a stopped Claude
 session with another model forks it** (`--fork-session`): the old transcript stays as it was and
 the new session gets its own id. Without that, one transcript would carry two models, and that
@@ -811,7 +830,6 @@ The CLIs that **cannot** be offered are listed greyed out rather than hidden —
 installed there is otherwise no way to find out this works with more. They are grouped by their
 own reason, and the two are not the same: *not installed* is fixed by installing it, *not checked
 how to seed it* needs someone to confirm in that CLI's `--help` how a starting prompt is passed.
-That is the rule that keeps `gemini` out of the table, not an oversight.
 
 A session whose directory no longer exists is **left out** rather than started in `~`: a handover
 that begins in the wrong place looks like it worked. The check asks for an **absolute** path, not
@@ -832,9 +850,9 @@ readable rollout keeps an empty directory rather than inheriting a neighbour's, 
 of the handover like any other row with nowhere to stand.
 
 Only CLIs that are actually on your `PATH` are offered. Today the table has `codex`
-(`codex [PROMPT]`) and `claude` (`claude [PROMPT]`), both of which start an interactive session
-with a seed, checked against their own `--help`; adding another is one line, but its flag has to
-be verified first rather than guessed — which is why `gemini` is not in there.
+(`codex [PROMPT]`), `claude` (`claude [PROMPT]`) and `gemini` (`gemini -i <prompt>`), which start
+an interactive session with a seed, checked against their own `--help`; adding another is one
+line, but its flag has to be verified first rather than guessed.
 
 ### `--now`
 
@@ -1227,8 +1245,8 @@ heard of, on a machine you're SSH'd into.
   to see what the fleet is doing.
 - **write to a transcript, or to anything that belongs to a session.** It kills processes you
   pick, and that's the only destructive thing in it.
-- **send anything anywhere.** There is no networking code at all, and a test in CI fails the
-  build if any appears.
+- **open a connection.** `sereno` has no networking code at all, and a test in CI fails the build
+  if any appears. What a handover passes to another agent is under *Privacy*.
 - **ask a model what it thinks.** Every state is composed in code from typed facts.
 
 What that buys you, concretely:
@@ -1254,8 +1272,16 @@ straight answer, not a promise:
 
 **`sereno` has zero networking code.** No `socket`, no `urllib`, no `requests` — the whole
 import list is `base64, os, stat, sys, json, re, shlex, shutil, subprocess, time,
-datetime, pathlib, sqlite3, unicodedata, uuid, traceback` and `curses`. Nothing it reads can leave your machine, because there is nothing
-in it that can send anything anywhere.
+datetime, pathlib, sqlite3, unicodedata, uuid, traceback` and `curses`. There is nothing in it that can open a connection.
+
+**Two programs that are not `sereno` do use the network:**
+
+- **The agent you hand a session to.** `c` gives it the project, the title, the last tool calls, the
+  last prompt, the last reply and the path of the transcript, with the request to read it. That
+  agent works through its own provider, so all of that can end up there. `SERENO_RELEVO=seco`
+  leaves out the title, the prompt, the reply and the path.
+- **`sereno-cuota`**, installed next to it and only run if you run it. It asks Anthropic how much
+  of your plan you have used, with Claude Code's own token. It sends no conversation text.
 
 The only external programs it ever runs are `ps` (memory and process ancestry), `tmux` (list and kill sessions, and
 open a window per session), `open` (hand a session to Warp), `osascript` (a Terminal.app window

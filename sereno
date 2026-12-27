@@ -3139,6 +3139,10 @@ def _escribe_config(nombre, pestanas):
         else:
             lineas.append(f"            - exec: {cmd}")
     ruta = LAUNCH / f"{nombre}.yaml"
+    # 0600 antes de escribir: el de un relevo lleva dentro lo ultimo que se dijo. El
+    # `chmod` es por los que ya existian, que `touch` no les cambia el modo.
+    ruta.touch(mode=0o600)
+    ruta.chmod(0o600)
     ruta.write_text("\n".join(lineas) + "\n")
     return ruta
 
@@ -3196,6 +3200,14 @@ ARNESES = {
     "gemini": lambda prompt, modelo=None: shlex.quote(bin_cli("gemini")) + _modelo_seg("gemini", modelo) + " -i " + shlex.quote(prompt),
 }
 
+# Lo que se quita en cada destino, para que el cuadro lo diga ANTES de elegirlo: quien
+# pulsa `[1]` esta soltando un agente que no va a preguntar. Una entrada por cada orden
+# de arriba que lleve su flag; `test_cuadros_de_eleccion.py` comprueba que cuadran.
+def _sin_frenos(arnes):
+    return {"codex": _("no sandbox, no approvals"),
+            "claude": _("no permission prompts")}.get(arnes)
+
+
 # El CLI del que sale una fila. `fuente` tiene cinco valores y dos son el mismo arnes:
 # "historial" es Claude Code parado, no otro programa.
 NOMBRE_CLI = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini",
@@ -3237,12 +3249,14 @@ def briefing(r, con_conversacion=False):
     d = detalles(r)
     cwd = d.get("cwd") or (r.get("meta") or {}).get("cwd") or ""
     origen = NOMBRE_CLI.get(cli_de(r), cli_de(r))
+    seco = _env("RELEVO") == "seco"
+    # Ni la frase que manda a leerlo todo ni el titulo: sin uno propio sale de un mensaje.
     lineas = [_("You are taking over a {c} session and continuing its work — you ARE this "
                 "session now, so pick up where it left off instead of starting over. What "
-                "follows is where it was; its full transcript is on disk if you need more.",
-                c=origen), ""]
+                "follows is where it was.", c=origen)
+              + ("" if seco else " " + _("Its full transcript is on disk if you need more.")), ""]
     campos = [(_("project"), cwd), (_("branch"), d.get("gitBranch") or ""),
-              (_("title"), r.get("title_full") or r.get("title") or ""),
+              (_("title"), "" if seco else r.get("title_full") or r.get("title") or ""),
               (_("state"), ESTADO_LARGO(estado_estable(r)))]
     lineas += ["  %s: %s" % (k, v) for k, v in campos if v]
     ruta = (d.get("ruta") or [])[-6:]
@@ -3251,7 +3265,7 @@ def briefing(r, con_conversacion=False):
         for e in ruta:
             glifo, _par, dur, res = linea_ruta(e, 100)
             lineas.append("    %s %s  %s" % (glifo, dur, res))
-    if _env("RELEVO") != "seco":
+    if not seco:
         tope = 4000 if con_conversacion else 1000
         for etiq, txt in ((_("last thing asked of it"), d.get("lastPrompt")),
                           (_("last thing it said"), d.get("resp"))):
@@ -3297,7 +3311,9 @@ def pestanas_de_relevo(rows, arnes, con_conversacion=False, modelo=None):
         if not _dir_util(cwd):
             sin_sitio_.append(r)
             continue
-        titulo = "%s \u2192 %s" % (r.get("title") or r.get("name") or "", arnes)
+        # Con `seco` tampoco aqui: el nombre de la pestana se queda en el fichero de Warp.
+        titulo = "%s \u2192 %s" % (pathlib.Path(cwd).name if _env("RELEVO") == "seco"
+                               else r.get("title") or r.get("name") or "", arnes)
         pestanas.append((titulo, compone(briefing(r, con_conversacion), modelo), cwd))
     return pestanas, sin_sitio_, mismo_
 
@@ -3426,7 +3442,7 @@ def destinos_de_relevo(sel):
 
 
 def lineas_relevo(sel, destinos, con_conv, ancho, tope=5, donde=None, hay_donde=(),
-                  modelo=None, hay_modelo=()):
+                  modelo=None, hay_modelo=(), con_ausentes=True):
     """[(texto, par_de_color)] del cuadro que pregunta a donde va el relevo.
 
     Compositor puro y aparte del pintado, por lo mismo que `lineas_now`: el cuadro tiene
@@ -3443,19 +3459,27 @@ def lineas_relevo(sel, destinos, con_conv, ancho, tope=5, donde=None, hay_donde=
         out.append(("  " + _("and {n} more", n=len(sel) - tope), 4))
     out.append(("", 0))
     out.append(("   ".join("[%d] %s" % (i + 1, a) for i, a in enumerate(destinos)), 7))
+    for a in destinos:
+        if _sin_frenos(a):
+            out.append(("    %s \u2014 %s" % (a, _sin_frenos(a)), 2))
     # Los que no se pueden ofrecer, dichos y no escondidos: sin esto, quien tenga solo
     # Codex instalado no llega a saber que esto va con mas CLIs. Cada uno con SU motivo,
     # que no es el mismo — uno se arregla instalandolo y el otro no.
     porque = {}
-    for nombre, motivo in ausentes_de_relevo(destinos):
+    for nombre, motivo in ausentes_de_relevo(destinos) if con_ausentes else ():
         porque.setdefault(motivo, []).append(nombre)
     for motivo, nombres in porque.items():
         out.append(("    %s \u2014 %s" % (", ".join(nombres), motivo), 4))
     # El toggle esta AQUI y no solo en una variable de entorno: `SERENO_RELEVO=completo`
     # existe desde que existe el relevo y no lo descubre nadie que no lea el README.
-    out.append(("[k] " + _("include the conversation: {v}",
-                           v=_("yes") if con_conv else _("no")), 7 if con_conv else 4))
-    if con_conv:
+    # Y dice lo que va de verdad: apagado no es "nada", es el ultimo intercambio recortado.
+    seco = _env("RELEVO") == "seco"
+    que = (_("left out: title, last prompt, reply and transcript path") if seco else
+           _("long extract of the last prompt and reply, plus the transcript path") if con_conv
+           else _("short extract of the last prompt and reply, plus the transcript path"))
+    out.append(("[k] " + que,
+                7 if con_conv and not seco else 4))
+    if donde == "warp" and not seco:
         out.append(("    " + _("it is written to Warp's config, on disk"), 2))
     # El modelo con el que arranca la sesion nueva. "por defecto" = no pasar flag, el
     # comportamiento conservador. Solo cuando hay entre que elegir —catalogo Y un destino
@@ -3495,8 +3519,11 @@ def relevo(sel, arnes=None, con_conversacion=None, lanzador=None, modelo=None):
         if mismo_ and not sin_sitio_:
             return None, _("Those are already {c} sessions.", c=arnes)
         return None, _("None of those has a directory to go back to.")
-    _escribe_config(RELEVO_CONFIG, pestanas)
-    _cual, hechas = abre_varias(pestanas, RELEVO_CONFIG, lanzador)
+    cual = lanzador or lanzador_disponible()
+    if cual == "warp":
+        # El YAML se queda en el disco y lleva el briefing dentro: solo si alguien lo lee.
+        _escribe_config(RELEVO_CONFIG, pestanas)
+    _cual, hechas = abre_varias(pestanas, RELEVO_CONFIG, cual)
     if not hechas:
         return None, _("Nothing here can open several at once: "
                        "no Warp, no tmux around, no Terminal.app.")
@@ -5718,9 +5745,15 @@ def _pide_relevo(sel, destinos, con_conv, donde, hay_donde, h, w, curses, C,
     modelo = None
     elegido = None
     while elegido is None:
-        lin = lineas_relevo(sel, destinos, con_conv, min(70, w - 8),
-                            donde=donde, hay_donde=hay_donde,
-                            modelo=modelo, hay_modelo=hay_modelo)
+        # Si no cabe se recortan los titulos, que van arriba, y luego los CLI que faltan: lo
+        # demas es que se entrega y con que permisos, y curses no avisa de lo que corta.
+        for tope, faltan in ((5, True), (4, True), (3, True), (2, True), (1, True), (1, False)):
+            lin = lineas_relevo(sel, destinos, con_conv, min(70, w - 8), tope=tope,
+                                con_ausentes=faltan,
+                                donde=donde, hay_donde=hay_donde,
+                                modelo=modelo, hay_modelo=hay_modelo)
+            if len(lin) <= h - 2:
+                break
         alto_r = min(len(lin) + 2, h)
         ancho_r = min(max(ancho(t) for t, _p in lin) + 6, w)
         win = curses.newwin(alto_r, ancho_r, max(0, (h - alto_r) // 2),
@@ -7200,13 +7233,19 @@ def _T():
         "{n} are already {c}": "{n} ya son de {c}",
         "Hand over {n} session to:": "Entregar {n} sesi\u00f3n a:",
         "Hand over {n} sessions to:": "Entregar {n} sesiones a:",
-        "include the conversation: {v}": "incluir la conversaci\u00f3n: {v}",
+        "short extract of the last prompt and reply, plus the transcript path":
+            "extracto corto del \u00faltimo prompt y respuesta, y la ruta del transcript",
+        "long extract of the last prompt and reply, plus the transcript path":
+            "extracto largo del \u00faltimo prompt y respuesta, y la ruta del transcript",
+        "left out: title, last prompt, reply and transcript path":
+            "fuera: t\u00edtulo, \u00faltimo prompt, respuesta y ruta del transcript",
+        "no sandbox, no approvals":
+            "sin sandbox ni permisos",
+        "no permission prompts": "sin pedir permisos",
         "model: {v}": "modelo: {v}",
         "default": "por defecto",
-        "yes": "s\u00ed",
-        "no": "no",
         "it is written to Warp's config, on disk":
-            "queda escrita en la config de Warp, en el disco",
+            "queda escrito en la config de Warp, en el disco",
         "[1-9] hand over    [any other key] cancel":
             "[1-9] entregar    [otra tecla] cancelar",
         "Cancelled, nothing was handed over.": "Cancelado, no se ha entregado nada.",
@@ -7241,10 +7280,12 @@ def _T():
         "Those are already {c} sessions.": "Esas ya son sesiones de {c}.",
         "You are taking over a {c} session and continuing its work \u2014 you ARE this "
         "session now, so pick up where it left off instead of starting over. What "
-        "follows is where it was; its full transcript is on disk if you need more.":
+        "follows is where it was.":
             "Est\u00e1s relevando a una sesi\u00f3n de {c} y contin\u00faas su trabajo \u2014 ERES t\u00fa esa "
             "sesi\u00f3n ahora, as\u00ed que sigue donde la dej\u00f3 en vez de empezar de cero. Lo que "
-            "viene es d\u00f3nde iba; su transcripci\u00f3n completa est\u00e1 en disco si necesitas m\u00e1s.",
+            "viene es d\u00f3nde iba.",
+        "Its full transcript is on disk if you need more.":
+            "Su transcripci\u00f3n completa est\u00e1 en disco si necesitas m\u00e1s.",
         "its full transcript is here \u2014 read it for the whole story before you keep going:":
             "su transcripci\u00f3n completa est\u00e1 aqu\u00ed \u2014 l\u00e9ela para tener toda la historia "
             "antes de seguir:",

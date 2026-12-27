@@ -25,6 +25,8 @@ import sys
 
 os.environ["SERENO_DEMO"] = "1"
 os.environ["SERENO_LANG"] = "en"
+for v in ("SERENO_RELEVO", "CLAUDE_RELEVO"):
+    os.environ.pop(v, None)
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 
 
@@ -112,10 +114,36 @@ def main():
         comprueba("el toggle no dice si esta activo", k_off[0][0] != k_on[0][0])
         comprueba("el toggle se pinta igual activo que apagado",
                   k_off[0][1] != k_on[0][1])
-    comprueba("con la conversacion activada no se avisa de que se escribe a disco",
-              any("on disk" in t for t in textos(on)))
-    comprueba("el aviso de disco sale con la conversacion apagada",
-              not any("on disk" in t for t in textos(off)))
+    # Apagado no es "nada": el briefing lleva igual el ultimo intercambio recortado. El
+    # cuadro decia "no" y el texto viajaba.
+    if k_off:
+        comprueba("el toggle apagado no dice que va un extracto",
+                  "short extract" in k_off[0][0], k_off[0][0])
+    # El aviso de disco va con quien escribe en disco, que es Warp, y no con el toggle.
+    for conv in (False, True):
+        warp = textos(lr(filas(1), ["claude"], conv, 60, donde="warp"))
+        tmux = textos(lr(filas(1), ["claude"], conv, 60, donde="tmux"))
+        comprueba("con Warp no se avisa de que se escribe a disco (conv=%s)" % conv,
+                  any("on disk" in t for t in warp))
+        comprueba("con tmux se avisa de un fichero que no se escribe (conv=%s)" % conv,
+                  not any("on disk" in t for t in tmux))
+    os.environ["SERENO_RELEVO"] = "seco"
+    seco = textos(lr(filas(1), ["claude"], False, 60, donde="warp"))
+    os.environ.pop("SERENO_RELEVO", None)
+    comprueba("con SERENO_RELEVO=seco el cuadro no dice que se queda fuera",
+              any(t.startswith("[k]") and "left out" in t for t in seco), repr(seco))
+    comprueba("con SERENO_RELEVO=seco se avisa de un texto que no va",
+              not any("on disk" in t for t in seco))
+
+    # ── el destino que arranca sin frenos lo dice, y solo ese ────────────────
+    # Contra la orden que compone `ARNESES`, no contra una lista escrita aqui: el dia que
+    # un flag entre o salga, el cuadro tiene que cambiar con el.
+    for arnes, compone in ns["ARNESES"].items():
+        suelto = any(f in compone("x") for f in ("--dangerously", "bypassPermissions"))
+        dicho = any("%s \u2014 no " % arnes in t
+                    for t in textos(lr(filas(1), [arnes], False, 60)))
+        comprueba("%s: la orden y el cuadro no dicen lo mismo de los permisos" % arnes,
+                  suelto == dicho, "orden %s, cuadro %s" % (suelto, dicho))
 
     # ── donde abrirlas: preguntar con un solo sitio es ruido ─────────────────
     uno = textos(lr(filas(1), ["claude"], False, 60, donde="Warp",
