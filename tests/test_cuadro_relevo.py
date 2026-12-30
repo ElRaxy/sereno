@@ -152,6 +152,7 @@ def main():
     #    el [1]. Y el sitio elegido con `w` tiene que seguir puesto sin volver a tocarlo.
     ns["destinos_de_relevo"] = lambda sel: ["codex", "claude"]
     ns["lanzadores_disponibles"] = lambda: ["warp", "tmux", "terminal"]
+    ns["DEMO"] = False                                        # la demo no guarda nada
     llam, _f = corre([ESPACIO, C, ord("w"), DOS, Q])          # -> claude, en tmux
     if not llam or llam[0]["arnes"] != "claude" or llam[0]["donde"] != "tmux":
         fallos.append(f"la primera eleccion no sale como se pidio: {llam}")
@@ -160,6 +161,7 @@ def main():
         fallos.append(f"el cuadro no recuerda el destino: [1] dio {llam}")
     if not llam or llam[0]["donde"] != "tmux":
         fallos.append(f"el cuadro no recuerda donde abrirlas: {llam}")
+    ns["DEMO"] = True
     ns["destinos_de_relevo"] = real_destinos
     ns["lanzadores_disponibles"] = real_lanz
 

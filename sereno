@@ -15,19 +15,19 @@ optional and only add live process control; without them everything is read from
   sereno                 the visual picker (arrows/mouse, SPACE marks, ENTER opens)
   sereno --demo          fake sessions, safe for screenshots and for a first look
   sereno --list          plain list, touches nothing
-  sereno --json [--all]  the same facts as JSON, without any conversation in it
+  sereno --json [--all]  the same facts as JSON: no prompt and no reply in it
   sereno --usage         add what each session has burned (reads whole transcripts)
   sereno --disk          what the transcripts weigh, by project. Reads nothing else
   sereno --now           what every live session is running, all of them at once
   sereno --hoy           what today added up to, by project (--today works too)
   sereno --watch         sit there and tell you when a session stops and waits on you
-  sereno --find "text"   search every transcript for something that was actually said
+  sereno --find "text"   search your Claude Code sessions for something that was said
   sereno --hook          one line if there is anything (for your shell rc)
   sereno --yes           reopen as tabs without asking
   sereno --dismiss       drop the orphan entries without reopening them
   sereno --close-sel "1,4-6"   close without opening the picker (for scripts)
   sereno --stop-sel  "idle"    stop them but leave them resumable
-  sereno --stop-all            stop every live session (for scripts)
+  sereno --stop-all            stop every live Claude session (for scripts)
   sereno --stop <name>         stop one live session by name (for scripts)
   sereno --restore             restore a crash snapshot (--restaurar is an alias)
          [--from <dir>] [--yes] [--all] [--notify]
@@ -195,7 +195,7 @@ def alive(pid):
     except (OSError, ProcessLookupError, PermissionError):
         return False
     try:
-        out = subprocess.run(["ps", "-p", str(pid), "-o", "command="],
+        out = subprocess.run(["ps", "-p", str(pid), "-o", "command="], errors="replace",
                              capture_output=True, text=True, timeout=5).stdout
     except Exception:
         return True  # si no se puede comprobar, no la tratamos como muerta
@@ -286,7 +286,7 @@ def pids_vivos(pids):
         return set()
     try:
         out = subprocess.run(["ps", "-p", ",".join(str(p) for p in limpios),
-                              "-o", "pid=,command="],
+                              "-o", "pid=,command="], errors="replace",
                              capture_output=True, text=True, timeout=5).stdout
     except Exception:
         return set(limpios)      # si no se puede comprobar, no las damos por muertas
@@ -439,7 +439,7 @@ _TITULO_GENERICO = {"", "claude code", "claude", "zsh", "bash", "-zsh", "tmux"}
 
 
 def tmux_list():
-    """[(nombre, creada, enganchada, titulo, pid)] de las sesiones vivas.
+    """[(nombre, creada, enganchada, titulo, pid, id)] de las sesiones vivas.
 
     `pane_title` es la via buena para el titulo: Claude Code emite ahi el nombre
     de `/rename` (y si no, su aiTitle), asi que sale en vivo y sin abrir ningun
@@ -452,7 +452,7 @@ def tmux_list():
         r = subprocess.run(
             [TMUX_BIN, "-L", SOCK, "list-panes", "-a", "-F",
              "#{session_name}\t#{session_created}\t#{session_attached}"
-             "\t#{pane_title}\t#{pane_pid}"],
+             "\t#{pane_title}\t#{pane_pid}\t#{session_id}"],
             capture_output=True, text=True, timeout=10)
     except Exception:
         return []
@@ -461,7 +461,7 @@ def tmux_list():
     out, vistas = [], set()
     for line in r.stdout.splitlines():
         parts = line.split("\t")
-        if len(parts) != 5 or parts[0] in vistas:
+        if len(parts) != 6 or parts[0] in vistas:
             continue
         vistas.add(parts[0])
         titulo = parts[3].lstrip("\u2733\u2734\u2735* ").strip()
@@ -471,15 +471,16 @@ def tmux_list():
         if titulo.lower() in _TITULO_GENERICO or titulo.endswith(".local"):
             titulo = ""
         out.append((parts[0], int(parts[1] or 0), parts[2] != "0", titulo,
-                    parts[4] if parts[4].isdigit() else ""))
+                    parts[4] if parts[4].isdigit() else "", parts[5]))
     return out
 
 
-def tmux_kill(name):
+def tmux_kill(name, sid=None):
     """Cierra esa sesion de tmux. True si tmux la cerro, False si no.
 
-    El `=` pide el nombre EXACTO: sin el, `-t my` vale para `my-branch` y se cerraba la
-    que nadie habia nombrado.
+    Con `sid`, el identificador que le dio tmux (`$3`), se cierra ESA: el nombre lo puede
+    ocupar otra entre que se mira la lista y se cierra. Sin el, el `=` pide el nombre EXACTO:
+    a secas, `-t my` vale para `my-branch` y se cerraba la que nadie habia nombrado.
     """
     # El `check=False` ignora el codigo de salida, pero NO protege de que el binario no
     # exista: eso es un `FileNotFoundError` que se lleva el programa por delante, y aqui
@@ -487,10 +488,137 @@ def tmux_kill(name):
     # cazamos en las cuatro copias del `open` en 1.24-1.27; este era el ultimo que
     # quedaba, protegido solo por que sin tmux no hay filas que matar.
     try:
-        return subprocess.run([TMUX_BIN, "-L", SOCK, "kill-session", "-t", "=" + name],
+        return subprocess.run([TMUX_BIN, "-L", SOCK, "kill-session", "-t", sid or "=" + name],
                               capture_output=True, check=False).returncode == 0
     except OSError:
         return False
+
+
+# Con que se arranca un CLI que es un script: en `ps` sale el interprete, y el script detras.
+_SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
+_INTERPRETES = _SHELLS | {"node", "nodejs", "bun", "deno"}
+# Lo que contesto `ps` en el ultimo refresco, para quien solo cuenta. "" si no contesto.
+FOTO_PS = None
+
+
+def foto_ps():
+    """Todos los procesos, `pid ppid tiempo orden` por linea, o "" si no se pueden leer.
+
+    `errors="replace"` porque la linea de ordenes es de otro: un solo proceso con bytes que
+    no son UTF-8 tumbaba el programa entero.
+    """
+    try:
+        r = subprocess.run(["ps", "-eo", "pid=,ppid=,etime=,command="], errors="replace",
+                           capture_output=True, text=True, timeout=10)
+        return "" if getattr(r, "returncode", 0) else r.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def es_claude(orden):
+    """Si esta linea de `ps` ES un Claude Code, y no si lo menciona. Funcion pura.
+
+    El `"claude" in linea` de `alive()` vale para descartar un PID reciclado. Aqui decide
+    que se cierra, y un `tail` sobre algo de `~/.claude` tambien lo menciona. Cuentan el
+    nombre del programa —pelado, o la ruta de la version que deja el instalador— y, detras
+    de un interprete, el del script.
+
+    `None` es una shell con `-c` que lo nombra: por ella sola no se sabe. Su linea no cambia
+    mientras viva, asi que la de `zsh -c 'claude; vim notas'` sigue diciendo "claude" con
+    Claude terminado y el editor abierto. Si Claude corre, es hijo suyo y ya cuenta el.
+    """
+    def suyo(ruta):
+        return (os.path.basename(ruta) in ("claude", "claude.exe")
+                or "/claude/versions/" in ruta or "/@anthropic-ai/claude-code/" in ruta)
+
+    args = orden.split()
+    if not args:
+        return False
+    programa = args[0].lstrip("-")         # una shell de login sale como `-zsh`
+    if suyo(programa):
+        return True
+    if os.path.basename(programa) not in _INTERPRETES:
+        return False
+    i = next((i for i, a in enumerate(args) if i and a[0] != "-"), len(args))
+    if os.path.basename(programa) in _SHELLS and any(
+            re.match("-[A-Za-z]*c", a) for a in args[1:i]):
+        return None if any(suyo(a.strip(";&|()'")) for a in args[i:]) else False
+    return i < len(args) and suyo(args[i])
+
+
+def consta(r):
+    """Si basta el registro para saber que esta sesion de tmux es de Claude.
+
+    La entrada sobrevive a un corte, y su nombre lo puede usar luego otra cosa. Se escribe
+    justo antes de abrir la sesion: si tmux la abrio mas de un minuto despues, no es esa.
+    """
+    e = r.get("meta") or {}
+    try:
+        apuntada = int(e.get("started_epoch") or e["_file"].stat().st_mtime)
+    except (KeyError, OSError, ValueError):
+        return False
+    return (r.get("created") or 0) - apuntada <= 60
+
+
+def reparte_claude(rows, foto=None):
+    """(con un Claude dentro, sin el, no se sabe): las filas, repartidas.
+
+    `live_sessions()` ensena todo lo que haya en el socket de tmux, y ahi puede haber un
+    editor. Verlo de mas no rompe nada; cerrarlo, si. La que consta en el registro es de
+    Claude sin mirar mas, y la que no viene de tmux tambien: sale de su transcript.
+    `foto` es lo que ya dijo `ps`, para quien solo cuenta; para cerrar se pide otra.
+
+    De las demas se mira el arbol de procesos de TODOS sus paneles: un Claude cuelga a
+    menudo de una shell, o vive en la segunda ventana. Si `ps` o tmux no contestan, o no
+    dan razon de un panel, no se sabe, y eso no es lo mismo que "no hay".
+    """
+    por_mirar = {r["name"] for r in rows if not (consta(r) or r.get("_sin_proceso"))}
+    paneles, padres, claudes, quizas = {}, {}, set(), set()
+    if por_mirar:
+        try:
+            p = subprocess.run([TMUX_BIN, "-L", SOCK, "list-panes", "-a", "-F",
+                                "#{pane_pid}\t#{session_id}"],
+                               capture_output=True, text=True, timeout=10)
+            for linea in p.stdout.splitlines():
+                pid, _t, sid = linea.partition("\t")
+                if pid.isdigit():
+                    paneles.setdefault(sid, set()).add(int(pid))
+        except (OSError, subprocess.SubprocessError):
+            pass                       # lo que falte cae en "no se sabe"
+        del_cli = {h["pid"] for h in lee_registro_cc().values()}
+        for linea in (foto_ps() if foto is None else foto).splitlines():
+            campos = linea.split(None, 3)
+            if len(campos) < 3 or not (campos[0].isdigit() and campos[1].isdigit()):
+                continue
+            pid, orden = int(campos[0]), (campos + [""])[3]
+            padres[pid] = int(campos[1])
+            es = es_claude(orden)
+            if es or (pid in del_cli and "claude" in orden):
+                claudes.add(pid)
+            elif es is None:
+                quizas.add(pid)
+
+    def con_padres(pids):              # ellos y todo lo que los tiene debajo
+        fuera = set()
+        for pid in pids:
+            while pid in padres and pid not in fuera:
+                fuera.add(pid)
+                pid = padres[pid]
+        return fuera
+
+    con_claude = con_padres(claudes)
+    # La shell que lo nombra y aun no ha abierto nada puede estar a punto de arrancarlo.
+    arrancando = con_padres(quizas - set(padres.values()))
+    si, no, quiza = [], [], []
+    for r in rows:
+        pids = paneles.get(r.get("_tmux"), set())
+        if r["name"] not in por_mirar or pids & con_claude:
+            si.append(r)
+        elif pids and pids <= padres.keys() and not pids & arrancando:
+            no.append(r)
+        else:
+            quiza.append(r)
+    return si, no, quiza
 
 
 def meta_by_tmux(vivas=None):
@@ -1112,17 +1240,14 @@ def lee_status_codex(path):
 
 def codex_vivos(rows):
     """Una foto de ps por refresco; la relacion la prueba el ppid, nunca el cwd."""
+    global FOTO_PS
     for r in rows:
         r["codex_children"] = []
-    try:
-        out = subprocess.run(["ps", "-eo", "pid=,ppid=,etime=,command="],
-                             capture_output=True, text=True, timeout=10)
-        if getattr(out, "returncode", 0):
-            return None
-    except (OSError, subprocess.TimeoutExpired):
+    FOTO_PS = foto_ps()
+    if not FOTO_PS:
         return None              # una lectura fallida no prueba que hayan terminado
     padres, codex, wrappers, claudes = {}, {}, set(), set()
-    for linea in out.stdout.splitlines():
+    for linea in FOTO_PS.splitlines():
         campos = linea.split(None, 3)
         if len(campos) != 4 or not all(c.isdigit() for c in campos[:2]):
             continue
@@ -1271,9 +1396,9 @@ def live_sessions(con_ram=False, con_disco=True, fino=None, solo_activas=True):
         fino = con_ram
     paneles = tmux_list()
     metas = meta_by_tmux({p[0] for p in paneles})
-    mem = rss_por_arbol([p for *_resto, p in paneles if p]) if con_ram else {}
+    mem = rss_por_arbol([p[4] for p in paneles if p[4]]) if con_ram else {}
     rows = []
-    for name, created, attached, titulo, pid in paneles:
+    for name, created, attached, titulo, pid, sid in paneles:
         e = metas.get(name, {})
         pu = pulso(e, fino=fino) if e else {"escribe": None, "herramienta": None}
         # Orden de preferencia del titulo: el /rename explicito (custom-title.json) >
@@ -1283,10 +1408,11 @@ def live_sessions(con_ram=False, con_disco=True, fino=None, solo_activas=True):
         propio = custom_title(e) or titulo or pu.get("aiTitle", "")
         rows.append({
             "name": name, "created": created, "attached": attached,
-            "meta": e, "pid": pid,
+            "meta": e, "pid": pid, "_tmux": sid,
             "mem_mb": mem.get(pid),
             "title": (propio[:33] + "\u2026") if len(propio) > 34 else (propio or (label(e) if e else name)),
             "title_full": propio or (label(e, 200) if e else name),
+            "_dicho": not propio and bool(frase_de_titulo(e)),
             "idle": idle_secs(e),
             "pulso": pu,
             "proyecto": pathlib.Path(pu.get("cwd") or e.get("cwd") or "").name,
@@ -1540,12 +1666,13 @@ def fila_de_transcript(p, mt=None, fino=True):
         e = {"id": p.stem, "project_dir": str(p.parent), "_transcript": p}
         pu = pulso(e, fino=fino)
         e["cwd"] = pu.get("cwd") or _proyecto_de_dir(p.parent.name)
-        titulo = (pu.get("aiTitle") or first_user_text(p) or p.stem[:8])
+        dicho = None if pu.get("aiTitle") else first_user_text(p)
+        titulo = pu.get("aiTitle") or dicho or p.stem[:8]
         fila = {
             "name": p.stem, "created": 0, "attached": False, "meta": e, "pid": "",
             "mem_mb": None, "_sin_proceso": True,
             "title": (titulo[:33] + "\u2026") if len(titulo) > 34 else titulo,
-            "title_full": titulo, "pulso": pu,
+            "title_full": titulo, "_dicho": bool(dicho), "pulso": pu,
             "proyecto": pathlib.Path(e["cwd"] or "").name,
             "rama": pu.get("gitBranch", ""),
         }
@@ -1558,7 +1685,7 @@ def fila_de_transcript(p, mt=None, fino=True):
     # refrescaria nunca. Aqui se aplica en cada pasada, y por eso gana al titulo cacheado.
     ct = custom_title(fila["meta"])
     if ct:
-        fila["title_full"] = ct
+        fila["title_full"], fila["_dicho"] = ct, False
         fila["title"] = (ct[:33] + "\u2026") if len(ct) > 34 else ct
     fila["idle"] = max(0.0, time.time() - mt)
     viva = fila["idle"] <= VIVA
@@ -1832,7 +1959,7 @@ def estado_estable(r):
 ESQUEMA_JSON = 1
 
 
-def filas_json(rows):
+def filas_json(rows, con_dicho=False):
     """Los mismos hechos que pinta la lista, sin una linea de conversacion dentro.
 
     Deliberadamente NO salen el ultimo prompt ni la ultima respuesta, que si estan en el
@@ -1840,6 +1967,10 @@ def filas_json(rows):
     nadie se le ocurre: la promesa de que aqui no sale nada de la maquina solo se
     sostiene si lo que este comando imprime no lleva conversacion. Lo vigila
     `tests/test_json_sin_conversacion.py`, que ademas fija los tipos.
+
+    El titulo de una sesion que no tiene uno propio es una frase tuya (`_dicho`), y sale
+    vacio: no `null`, que romperia a quien ya lo recorta. `con_dicho` lo deja puesto y es
+    para `--watch`, que usa estas filas para un aviso en tu pantalla y no para una tuberia.
     """
     fuera = []
     for r in rows:
@@ -1856,7 +1987,8 @@ def filas_json(rows):
             # mismo: confundirlos era lo que hacia que la interfaz ensenara uno por otro.
             "id": r.get("name") or "",
             "session_id": id_sesion(r) or None,
-            "title": r.get("title_full") or r.get("title") or "",
+            "title": ("" if r.get("_dicho") and not con_dicho
+                      else r.get("title_full") or r.get("title") or ""),
             "project": r.get("proyecto") or "",
             "branch": r.get("rama") or "",
             "source": r.get("fuente", "claude"),
@@ -2338,7 +2470,7 @@ def watch(cada=20):
                     sys.stdout.flush()
                     notifica(titulo, cuerpo)
                 hijos_antes = hijos
-            filas = filas_json(vivas)
+            filas = filas_json(vivas, con_dicho=True)
             for r in (() if primera else transiciones(antes, filas)):
                 que = r["title"] or r["id"]
                 donde = r["project"] or ""
@@ -2407,10 +2539,12 @@ def watch(cada=20):
 def fila_de_huerfana(e):
     """Una entrada del registro con forma de fila. Vive fuera de `main()` porque la
     quieren dos sitios: el selector de recuperacion y `--json`."""
-    titulo = ai_title(e) or label(e, 200)
+    propio = ai_title(e)
+    titulo = propio or label(e, 200)
     return {"name": e.get("id", ""), "created": int(e.get("started_epoch") or 0),
             "attached": False, "meta": e, "pid": "", "mem_mb": None,
             "title": label(e), "title_full": titulo,
+            "_dicho": not propio and bool(frase_de_titulo(e)),
             "idle": idle_secs(e), "working": False,
             "pulso": {"escribe": False, "herramienta": False}}
 
@@ -2419,7 +2553,7 @@ ICONO = {"in_command": "\u25d0", "writing": "\u25cf", "waiting": "\u25cb",
          "stopped": "\u25cb", "unknown": "?"}
 
 
-def print_live(rows):
+def print_live(rows, sin_claude=()):
     """La lista plana, para leer sin entrar. Mismos estados que el selector.
 
     Antes decia solo "ejecutando" o "en espera": colapsaba los cuatro estados en dos
@@ -2431,6 +2565,8 @@ def print_live(rows):
     for i, r in enumerate(rows, 1):
         est = estado_estable(r)
         att = " " + _("[in a tab]") if r["attached"] else ""
+        if r["name"] in sin_claude:
+            att += " " + _("[no Claude inside]")
         # Sin `created` no se pinta el campo, igual que hace el panel. Antes salia
         # "abierta hace ?", que afirma el dato y lo rellena con un interrogante — y le
         # pasa a toda sesion que no arranco por el alias, que son las que el selector
@@ -2560,7 +2696,7 @@ def stop_rows(rows, forget):
             cerrados = []
         # Si tmux no la cerro sigue ahi, o se fue sola y hay que poder reanudarla: en los
         # dos casos, darla por cerrada la quitaria de la lista sin haberla parado.
-        if not tmux_kill(r["name"]):
+        if not tmux_kill(r["name"], r.get("_tmux")):
             continue
         paradas += 1
         cerrados += _claves_de(r)
@@ -2582,6 +2718,18 @@ def dice_paradas(n, pedidas, hecho):
     if n < pedidas:
         print(_("{n} not open in tmux: nothing to stop there.", n=pedidas - n))
     return 0 if n == pedidas else 1
+
+
+def dice_dejadas(ajenas, dudosas):
+    """Dice cuales se han dejado abiertas y por que. 1 si de alguna no se sabe que es."""
+    for filas, texto in ((ajenas, _("{n} left open, no Claude inside: {s}")),
+                         (dudosas, _("{n} left open, could not tell whether Claude is "
+                                     "inside: {s}"))):
+        if filas:
+            print(texto.format(n=len(filas), s=", ".join(r["name"] for r in filas)))
+    if ajenas or dudosas:
+        print(_("`{p} --stop <name>` closes one by its name.", p=PROG))
+    return 1 if dudosas else 0
 
 
 # Lo que se acaba de cerrar, para que no vuelva por la puerta del disco.
@@ -2612,7 +2760,12 @@ def pref(clave, defecto=None):
 
 
 def guarda_pref(**kv):
-    """Guarda sin pisar lo demas. Que falle no puede romper nada: es una comodidad."""
+    """Guarda sin pisar lo demas. Que falle no puede romper nada: es una comodidad.
+
+    En la demo no guarda: lo elegido entre sesiones inventadas cambiaria tu siguiente relevo.
+    """
+    if DEMO:
+        return
     try:
         datos = json.loads(PREFS.read_text())
     except (OSError, ValueError):
@@ -3553,6 +3706,10 @@ def relevo(sel, arnes=None, con_conversacion=None, lanzador=None, modelo=None):
     que hace que una sesion de Codex se entregue a Claude sin elegir nada, y lo que
     evita ofrecer como relevo el mismo programa del que se sale.
     """
+    if DEMO:
+        # Los directorios de la demo son inventados, pero pueden existir en tu maquina, y
+        # esto abriria de verdad un agente que no pide permiso.
+        return None, _("None of those has a directory to go back to.")
     disponibles = arneses_disponibles()
     if not arnes:
         origen = {cli_de(r) for r in sel}
@@ -4191,16 +4348,21 @@ def last_user_text(path, minlen=40):
     return found[-1] if found else None
 
 
+def frase_de_titulo(e):
+    """La frase de un mensaje tuyo con la que se titula una sesion sin titulo propio, o
+    None. Aparte de `label()` porque `--json` tiene que saber si el titulo es eso."""
+    t = (e or {}).get("_transcript")
+    return first_user_text(t) if t and not e.get("title_explicit") else None
+
+
 def label(e, width=34):
     """Titulo de la pestana. Un -n explicito manda; si no, se deriva del transcript,
     porque el basename del cwd deja 8 pestanas llamadas igual."""
     if e.get("title_explicit"):
         return e["title"]
-    t = e.get("_transcript")
-    if t:
-        txt = first_user_text(t)
-        if txt:
-            return (txt[: width - 1] + "\u2026") if len(txt) > width else txt
+    txt = frase_de_titulo(e)
+    if txt:
+        return (txt[: width - 1] + "\u2026") if len(txt) > width else txt
     return e.get("title") or "claude"
 
 
@@ -5663,7 +5825,10 @@ def _vuelca_crash():
     el except de `pick_ui` traga la excepcion la traza se perdia y el usuario veia la
     pantalla limpia sin ninguna pista de que habia reventado. La escribimos en append
     con su hora; va bajo ROOT para que un test con `SERENO_REGISTRY` la mande a un tmp
-    y no ensucie el registro real."""
+    y no ensucie el registro real. En la demo, que no escribe nada, sale por pantalla."""
+    if DEMO:
+        traceback.print_exc()
+        return
     try:
         destino = ROOT / "sereno-crash.log"
         destino.parent.mkdir(parents=True, exist_ok=True)
@@ -7478,12 +7643,20 @@ def _T():
         "Sessions that died": "Sesiones que murieron",
         "Stopped {n} sessions.": "Paradas {n} sesiones.",
         "Stopped {s}.": "Parada {s}.",
+        "--add writes to your registry: it has no demo.":
+            "--add escribe en tu registro: no tiene demo.",
         "{f} reads your real history: it has no demo.":
             "{f} lee tu historial de verdad: no tiene demo.",
         "No session called {s} is open in tmux.":
             "No hay ninguna sesi\u00f3n abierta en tmux que se llame {s}.",
         "{n} not open in tmux: nothing to stop there.":
             "{n} fuera de tmux: ah\u00ed no hay nada que parar.",
+        "{n} left open, no Claude inside: {s}": "{n} siguen abiertas, sin Claude dentro: {s}",
+        "{n} left open, could not tell whether Claude is inside: {s}":
+            "{n} siguen abiertas, no se sabe si llevan un Claude dentro: {s}",
+        "`{p} --stop <name>` closes one by its name.":
+            "`{p} --stop <nombre>` cierra una por su nombre.",
+        "[no Claude inside]": "[sin Claude dentro]",
         "--stop needs a session name.": "--stop necesita el nombre de una sesión.",
         "They all already have a tab open.": "Todas están ya abiertas en una pestaña.",
         "[in a tab]": "[en una pestaña]",
@@ -8699,6 +8872,44 @@ def nada_que_ensenar():
             + "\n  " + _("Open one with `claude` and run `{p}` again.", p=PROG))
 
 
+def ejecutor(refresca):
+    """El `ejecutar` que se le pasa al selector. `refresca()` da la lista de despues.
+
+    Vive fuera de `main()` porque lo quieren los tres sitios que abren el selector sobre
+    sesiones de Claude: las vivas, el historial cuando no queda ninguna y lo que encuentra
+    `--find`. Los dos ultimos no lo tenian, y ahi `r` cerraba el programa sin abrir nada.
+    """
+    def ejecutar(verbo, sel, donde=None, modelo=None):
+        """Hace el trabajo y devuelve la lista fresca, sin salir del selector."""
+        if verbo == "close":
+            n = stop_rows(sel, forget=True)
+            aviso = _("{n} closed and archived. The history is still on disk.", n=n)
+        else:
+            # Esta era la CUARTA copia del `open` a pelo, y la mas usada: la tecla
+            # `r` del selector. Por aqui no pasaban ni la guarda de la 1.24.0 ni los
+            # lanzadores de la 1.25.0, asi que seguia reventando fuera de macOS y
+            # anunciando las pestanas pedidas en vez de las abiertas.
+            # Una de Claude parada solo se reanuda desde su carpeta. Abrirla en otra deja una
+            # ventana con un error dentro, y se contaria como abierta.
+            perdidas = [r for r in sel if (r.get("meta") or {}).get("id")
+                        and not r.get("abrir") and not r["name"].startswith("cc-")
+                        and not _dir_util(r["meta"].get("cwd"))]
+            pestanas, _sf = pestanas_de([r for r in sel if r not in perdidas], modelo)
+            sin_sitio_ = _("{n} have nowhere to go back to", n=len(perdidas))
+            if perdidas and not pestanas:
+                return sin_sitio_, refresca()
+            _escribe_config(CONFIG_NAME, pestanas)
+            cual, hechas = abre_varias(pestanas, CONFIG_NAME, donde)
+            aviso = (_("{n} reattached with {v}", n=hechas, v=cual) if hechas
+                     else _("Nothing here can open several at once: "
+                            "no Warp, no tmux around, no Terminal.app."))
+            if perdidas:
+                aviso += " \u00b7 " + sin_sitio_
+        return aviso, refresca()
+
+    return ejecutar
+
+
 def main():
     argv = sys.argv[1:]
     # Antes que nada: con SERENO_TMUX_AUTO y fuera de tmux, el selector se re-lanza dentro
@@ -8725,6 +8936,9 @@ def main():
             if f in argv:
                 print(_("{f} reads your real history: it has no demo.", f=f))
                 return 2
+        if "--add" in argv:
+            print(_("--add writes to your registry: it has no demo."))
+            return 2
     for malo in flags_desconocidos(argv):
         cerca = _parecido(malo)
         print(_("unknown option: {f}", f=malo)
@@ -8793,7 +9007,8 @@ def main():
         # Y despues el selector con SOLO esas: encontrarla es la mitad, lo que quieres
         # es volver a ella. Al salir con `q` el listado sigue ahi arriba.
         if sys.stdin.isatty() and "--list" not in argv:
-            accion = pick_ui([f for f, _a in res], vista_inicial="todas")
+            filas = [f for f, _a in res]
+            accion = pick_ui(filas, ejecutar=ejecutor(lambda: filas), vista_inicial="todas")
             if accion and accion[0] == "open":
                 return abrir_sesion(accion[1][0])
         return 0
@@ -8843,8 +9058,10 @@ def main():
         if not rows:
             print(_("No sessions running."))
             return 0
-        n = stop_rows(rows, forget=True)
-        return dice_paradas(n, len(rows), _("Stopped {n} sessions.", n=n))
+        suyas, ajenas, dudosas = reparte_claude(rows)
+        n = stop_rows(suyas, forget=True)
+        rc = dice_paradas(n, len(suyas), _("Stopped {n} sessions.", n=n))
+        return dice_dejadas(ajenas, dudosas) or rc
     if "--stop" in argv:
         try:
             name = argv[argv.index("--stop") + 1]
@@ -8868,17 +9085,18 @@ def main():
             if idx is None:
                 print(_("I don't understand that selection: {e}", e=expr))
                 return 2
-            n = stop_rows([rows[i] for i in idx], forget)
-            return dice_paradas(n, len(idx),
-                                _("{n} stopped and archived.", n=n) if forget
-                                else _("{n} stopped.", n=n))
+            elegidas, ajenas, dudosas = [rows[i] for i in idx], [], []
+            if not re.search(r"\d", expr):
+                # Un numero elige una fila; `all` o `idle`, no: es `--stop-all` con otro nombre.
+                elegidas, ajenas, dudosas = reparte_claude(elegidas)
+            n = stop_rows(elegidas, forget)
+            rc = dice_paradas(n, len(elegidas),
+                              _("{n} stopped and archived.", n=n) if forget
+                              else _("{n} stopped.", n=n))
+            return dice_dejadas(ajenas, dudosas) or rc
 
     # ── sesiones vivas en tmux: siguen corriendo con Warp cerrado ──
     if rows:
-        if hook:
-            hook_line(rows, None)      # al abrir terminal: una linea, no un menu
-            return 0
-
         if "--json" in argv:
             # Por defecto salen las vivas, que es lo que pinta la pestana de arranque.
             # `--all` anade el historial reanudable, el equivalente de pulsar TAB: una
@@ -8886,8 +9104,17 @@ def main():
             print_json(live_sessions(con_ram=True, solo_activas="--all" not in argv))
             return 0
 
+        # En el socket puede haber sesiones que no son de Claude. Se ensenan, pero no se
+        # cuentan como suyas.
+        sin_claude = {r["name"] for r in reparte_claude(rows, FOTO_PS)[1]}
+        if hook:                       # al abrir terminal: una linea, no un menu
+            suyas = [r for r in rows if r["name"] not in sin_claude]
+            hook_line(suyas, None if suyas else orphans())
+            return 0
+
         ejecutando = sum(1 for r in rows if r["working"])
-        cabecera = ("\n\033[1m" + _("{n} Claude session(s) still running", n=len(rows))
+        cabecera = ("\n\033[1m" + _("{n} Claude session(s) still running",
+                                    n=len(rows) - len(sin_claude))
                     + (" \u2014 " + _("{n} running something right now", n=ejecutando)
                        if ejecutando else "") + ":\033[0m")
         sueltas = [r for r in rows if not r["attached"]]
@@ -8895,47 +9122,31 @@ def main():
         if "--list" in argv:
             rows = live_sessions(con_ram=True)   # listar a mano si admite el coste
             print(cabecera)
-            print_live(rows)
+            print_live(rows, sin_claude)
             return 0
 
         if "--yes" in argv:
             if not sueltas:
-                print(cabecera); print_live(rows)
+                print(cabecera); print_live(rows, sin_claude)
                 print("\n  " + _("They all already have a tab open."))
                 return 0
             return reopen(sueltas)
 
         if not sys.stdin.isatty():
             print(cabecera)
-            print_live(rows)
+            print_live(rows, sin_claude)
             print("\n  " + _("Run `{p}` to manage them.", p=PROG))
             return 0
 
         rows = live_sessions(con_ram=True)      # el TUI si pinta RAM y titulos finos
 
-        def ejecutar(verbo, sel, donde=None, modelo=None):
-            """Hace el trabajo y devuelve la lista fresca, sin salir del selector."""
-            if verbo == "close":
-                n = stop_rows(sel, forget=True)
-                aviso = _("{n} closed and archived. The history is still on disk.", n=n)
-            else:
-                # Esta era la CUARTA copia del `open` a pelo, y la mas usada: la tecla
-                # `r` del selector. Por aqui no pasaban ni la guarda de la 1.24.0 ni los
-                # lanzadores de la 1.25.0, asi que seguia reventando fuera de macOS y
-                # anunciando las pestanas pedidas en vez de las abiertas.
-                pestanas, _sf = pestanas_de(sel, modelo)
-                _escribe_config(CONFIG_NAME, pestanas)
-                cual, hechas = abre_varias(pestanas, CONFIG_NAME, donde)
-                aviso = (_("{n} reattached with {v}", n=hechas, v=cual) if hechas
-                         else _("Nothing here can open several at once: "
-                                "no Warp, no tmux around, no Terminal.app."))
-            return aviso, live_sessions(con_ram=True)
+        def recargar():
+            return live_sessions(con_ram=True)
 
-        accion = pick_ui(rows, ejecutar=ejecutar,
-                         recargar=lambda: live_sessions(con_ram=True))
+        accion = pick_ui(rows, ejecutar=ejecutor(recargar), recargar=recargar)
         if accion is None:          # salio con q, o el terminal no admite el selector
             print(cabecera)
-            print_live(rows)
+            print_live(rows, sin_claude)
             print("\n  " + _("No changes."))
             return 0
         verbo, sel = accion
@@ -8969,7 +9180,10 @@ def main():
                 print("\n\033[1m" + _("{n} resumable session(s):", n=len(hist)) + "\033[0m")
                 print_live(hist)
                 return 0
-            accion = pick_ui(hist, recargar=lambda: sesiones_de_disco(limite=40))
+            def recargar():
+                return sesiones_de_disco(limite=40)
+
+            accion = pick_ui(hist, ejecutar=ejecutor(recargar), recargar=recargar)
             if accion and accion[0] == "open":
                 return abrir_sesion(accion[1][0])
             return 0

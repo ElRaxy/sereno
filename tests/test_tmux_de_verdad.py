@@ -150,7 +150,9 @@ def parar(tmp):
     entorno = dict(os.environ, HOME=str(casa), SERENO_TMUX_SOCK=SOCK, SERENO_LANG="en",
                    SERENO_REGISTRY=str(casa/"registro"), SERENO_DEMO="0")
     entorno.pop("TMUX", None)
-    for n in ("my-branch", "other"):
+    # Las tres en el registro: son `sleep`, y `--stop-all` solo cierra lo que es de Claude
+    # (eso lo vigila `test_stop_all_solo_claude.py`).
+    for n in ("my-branch", "other", "third"):
         (vivas/f"{n}.env").write_text(f"id={n}\ncwd={casa}\npid=1\ntmux_session={n}\n")
     h = {}
     try:
@@ -174,7 +176,7 @@ def parar(tmp):
         # Y desde dentro de una de ellas, la primera de la lista: al cerrar la suya, tmux se
         # lleva a sereno por delante y las demas se quedaban abiertas.
         (casa/"registro/closed-recientes.txt").unlink()        # las de la vuelta anterior
-        for n in ("my-branch", "other"):
+        for n in ("my-branch", "other", "aa-mia"):
             (vivas/f"{n}.env").write_text(f"id={n}\ncwd={casa}\npid=1\ntmux_session={n}\n")
         tmux("new-session", "-d", "-s", "other", "sleep 60")
         fijas = [f"{k}={entorno[k]}" for k in ("HOME", "SERENO_TMUX_SOCK", "SERENO_LANG",
@@ -187,8 +189,9 @@ def parar(tmp):
         quedan = tmux("list-sessions", "-F", "#{session_name}").stdout.split()
         apuntadas = (casa/"registro/closed-recientes.txt")
         apuntadas = apuntadas.read_text() if apuntadas.exists() else ""
+        # Sin contar la suya: al cerrarla se cae este proceso, antes de poder archivarla.
         h["--stop-all desde dentro"] = (all(n in apuntadas for n in ("my-branch", "other")),
-                                        sorted(quedan), len(list(vivas.glob("*.env"))))
+                                        sorted(quedan), len(list(vivas.glob("[!a]*.env"))))
     finally:
         tmux("kill-server")
     return h
@@ -247,8 +250,8 @@ def main():
             fallos.append(f"la ventana {nom} quedo en {visto} y se pidio {pedido}")
     if h["devuelve_sin_servidor"] != 0:
         fallos.append(f"sin ningun tmux dice haber abierto {h['devuelve_sin_servidor']}")
-    for orden, espera in (("--stop my", (1, ["my-branch", "other", "third"], 2)),
-                          ("--stop my-branch", (0, ["other", "third"], 1)),
+    for orden, espera in (("--stop my", (1, ["my-branch", "other", "third"], 3)),
+                          ("--stop my-branch", (0, ["other", "third"], 2)),
                           ("--stop-all", (0, [], 0)),
                           ("tmux_kill my", ("False", ["my-branch"], 0)),
                           ("--stop-all desde dentro", (True, [], 0))):

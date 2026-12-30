@@ -31,6 +31,7 @@ import pathlib, shutil, subprocess, sys, tempfile, time
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 
 # (que guarda es · ancla exacta en `sereno` · con que se sustituye · quien debe cazarlo)
+# Un quinto dato es el fichero, cuando la guarda no vive en `sereno`.
 MUTANTES = [
     # El coste estimado no borra ausencias ni sustituye la cifra del CLI.
     ("un uso ausente pasa a costar cero",
@@ -793,12 +794,66 @@ MUTANTES = [
      "(actualizado or 0) / 1000.0", "(actualizado or 0)", "test_kilo.py"),
     ("una sesion de Kilo muerta a mitad figura escribiendo para siempre",
      "idle is not None and idle < VIVA", "True", "test_kilo.py"),
+
+    # ── lo que se arreglo por prometerlo de mas ──────────────────────────────
+    ("la cuota sigue una redireccion con el token en la cabecera",
+     "pasos = [_NoSigas]", "pasos = []",
+     "test_cuota_sin_redirecciones.py", "sereno-cuota"),
+    ("--stop-all vuelve a cerrar todo lo que haya en el socket",
+     "        n = stop_rows(suyas, forget=True)", "        n = stop_rows(rows, forget=True)",
+     "test_stop_all_solo_claude.py"),
+    ("basta con mencionar a claude para que te cierren la sesion",
+     'if es or (pid in del_cli and "claude" in orden):',
+     'if "claude" in orden:', "test_stop_all_solo_claude.py"),
+    ("la shell que abrio un Claude ya terminado cuenta como Claude, con el editor abierto",
+     "return None if any(suyo(a.strip(", "return True if any(suyo(a.strip(",
+     "test_stop_all_solo_claude.py"),
+    ("una shell a punto de arrancar un Claude sale como que no lleva ninguno",
+     "elif pids and pids <= padres.keys() and not pids & arrancando:",
+     "elif pids and pids <= padres.keys():", "test_stop_all_solo_claude.py"),
+    ("una entrada vieja del registro basta para cerrar lo que hoy usa su nombre",
+     '    return (r.get("created") or 0) - apuntada <= 60', "    return True",
+     "test_stop_all_solo_claude.py"),
+    ("se cierra por el nombre, aunque ya sea de otra sesion",
+     'sid or "=" + name],', '"=" + name],', "test_stop_all_solo_claude.py"),
+    ("sereno-cuota manda el token por http a cualquier sitio",
+     'p.scheme == "http" and p.hostname in ("127.0.0.1", "localhost")', 'p.scheme == "http"',
+     "test_cuota_sin_redirecciones.py", "sereno-cuota"),
+    ("una sesion que no se sabe que lleva dentro se cierra",
+     "            quiza.append(r)", "            si.append(r)",
+     "test_stop_all_solo_claude.py"),
+    ("el titulo sacado de tu mensaje vuelve a salir por --json",
+     '"title": ("" if r.get("_dicho") and not con_dicho', '"title": ("" if False',
+     "test_json_sin_conversacion.py"),
+    ("una viva de tmux no dice que su titulo es una frase tuya",
+     '"_dicho": not propio and bool(frase_de_titulo(e)),\n            "idle": idle_secs(e),\n'
+     '            "pulso": pu,',
+     '"idle": idle_secs(e),\n            "pulso": pu,', "test_json_sin_conversacion.py"),
+    ("una del disco no dice que su titulo es una frase tuya",
+     '"_dicho": bool(dicho), ', "", "test_json_sin_conversacion.py"),
+    ("una huerfana no dice que su titulo es una frase tuya",
+     '"title": label(e), "title_full": titulo,\n'
+     '            "_dicho": not propio and bool(frase_de_titulo(e)),',
+     '"title": label(e), "title_full": titulo,', "test_json_sin_conversacion.py"),
+    ("el aviso de --watch se queda sin el nombre de la sesion",
+     "filas_json(vivas, con_dicho=True)", "filas_json(vivas)",
+     "test_json_sin_conversacion.py"),
+    ("sin ninguna viva, `r` vuelve a cerrar el selector sin abrir nada",
+     "pick_ui(hist, ejecutar=ejecutor(recargar), ", "pick_ui(hist, ",
+     "test_reabrir_sin_vivas.py"),
+    ("en lo que encuentra --find, `r` vuelve a no abrir nada",
+     "pick_ui(filas, ejecutar=ejecutor(lambda: filas), ", "pick_ui(filas, ",
+     "test_reabrir_sin_vivas.py"),
+    ("la demo te cambia el ultimo destino guardado",
+     "    if DEMO:\n        return\n    try:\n        datos = json.loads(PREFS.read_text())",
+     "    try:\n        datos = json.loads(PREFS.read_text())",
+     "test_demo_no_escribe.py"),
 ]
 TOPE = 180          # segundos por mutante: uno colgado no cuelga la tanda entera
 
 
 def main():
-    fuente = (RAIZ / "sereno").read_text("utf-8")
+    fuentes = {f: (RAIZ / f).read_text("utf-8") for f in ("sereno", "sereno-cuota")}
     obsoletos, vivos = [], []
     t0 = time.time()
     with tempfile.TemporaryDirectory() as tmp:
@@ -806,12 +861,14 @@ def main():
         shutil.copytree(RAIZ, copia,
                         ignore=shutil.ignore_patterns(".git", "__pycache__",
                                                       ".pytest_cache", "docs"))
-        for que, ancla, reemplazo, quien in MUTANTES:
+        for que, ancla, reemplazo, quien, *otro in MUTANTES:
+            fichero = otro[0] if otro else "sereno"
+            fuente = fuentes[fichero]
             n = fuente.count(ancla)
             if n != 1:
                 obsoletos.append(f"{que}: el ancla aparece {n} veces (se esperaba 1)")
                 continue
-            (copia / "sereno").write_text(fuente.replace(ancla, reemplazo, 1), "utf-8")
+            (copia / fichero).write_text(fuente.replace(ancla, reemplazo, 1), "utf-8")
             try:
                 r = subprocess.run([sys.executable, str(copia / "tests" / quien)],
                                    capture_output=True, text=True, timeout=TOPE,
@@ -822,7 +879,7 @@ def main():
             print(f"{'muere' if muerto else 'VIVO '}  {quien:<42} {que}")
             if not muerto:
                 vivos.append(f"{que}  ->  {quien} no lo caza")
-        (copia / "sereno").write_text(fuente, "utf-8")
+            (copia / fichero).write_text(fuente, "utf-8")
 
     print(f"\n{len(MUTANTES) - len(vivos) - len(obsoletos)}/{len(MUTANTES)} mutantes "
           f"muertos ({time.time() - t0:.0f}s)")

@@ -73,7 +73,7 @@ def main():
                     raise KeyboardInterrupt
 
         guardado = (ns["filas_json"], ns["live_sessions"], ns["time"], ns["notifica"])
-        ns["filas_json"] = lambda rows: rows
+        ns["filas_json"] = lambda rows, **kw: rows
         ns["live_sessions"] = lambda **kw: vueltas[-1]
         ns["time"] = _Reloj
         ns["notifica"] = lambda *a: None

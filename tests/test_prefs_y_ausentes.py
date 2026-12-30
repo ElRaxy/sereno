@@ -23,6 +23,7 @@ os.environ["SERENO_DEMO"] = "1"
 ns = {"__name__": "sereno_test"}
 exec(compile((RAIZ / "sereno").read_text(), "sereno", "exec"), ns)
 ns["PREFS"] = pathlib.Path(tempfile.mkdtemp()) / "prefs.json"
+ns["DEMO"] = False          # la demo no guarda nada, y aqui se prueba que se guarda
 
 
 def main():

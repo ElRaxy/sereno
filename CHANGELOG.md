@@ -30,6 +30,21 @@
   que decía al agente que la transcripción está en disco.
 - Los README y SECURITY dejan de prometer de más: qué arranca `sereno`, qué lee y qué deja en el disco, qué
   puede salir en `--json`, qué cierra `--stop-all` y cómo borrarlo todo al desinstalar.
+- `sereno-cuota` no sigue redirecciones. Las seguía con el token de Claude Code puesto en la cabecera, así que
+  quien contestara elegía a dónde iba. Ahora es un error más: lo dice y conserva la última lectura buena.
+  Y si `SERENO_CUOTA_URL` no es `https://` se niega, salvo en `127.0.0.1` y `localhost`.
+- `--stop-all` solo cierra sesiones de tmux con un Claude dentro. Cerraba todo lo que hubiera en su socket. Dice
+  cuántas deja y cuáles; si no puede saber qué corre en una, no la cierra y sale con 1. Lo mismo con
+  `--close-sel all`. `--hook` y la cabecera de `--list` ya no cuentan las ajenas.
+- Las sesiones de tmux se cierran por su identificador, no por su nombre: si otra ocupaba el nombre justo antes
+  de cerrar, se cerraba esa.
+- Un proceso con bytes que no son UTF-8 en su línea de órdenes ya no tumba el programa.
+- `--json` deja `title` vacío cuando el título es una frase de un mensaje tuyo. Salían hasta 60 caracteres. El
+  campo sigue ahí y `schema` sigue en 1; `--watch` sigue diciendo el título en su aviso.
+- `r` abre las marcadas también cuando no queda ninguna sesión viva y en la lista de `--find`. Cerraba el
+  selector sin abrir nada. Las paradas cuya carpeta ya no existe no se abren ni se cuentan, y se dice.
+- La demo no escribe ningún fichero. Los cuadros de `c` y `r` cambiaban tu último destino guardado, y `--add` tu registro.
+- `--help` ya no dice que `--find` busca en todos los transcripts ni que `--stop-all` para cualquier sesión.
 - El briefing solo se escribe en `~/.warp/launch_configurations/` cuando el relevo se abre
   en Warp, y con permisos `0600`. Con tmux o Terminal.app quedaba ahí sin que nadie lo
   leyera; un `claude-relevo.yaml` de una versión anterior se puede borrar.

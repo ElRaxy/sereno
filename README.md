@@ -562,10 +562,13 @@ already knew.
 
 `--json` gives you your live sessions with a stable `state`
 (`writing` · `in_command` · `waiting` · `stopped` · `unknown`), its context figures, memory and
-idle seconds. **It carries no replies and no whole prompts.** The picker can show you those
-because you are looking at your own screen; a pipe cannot, so it doesn't. One exception: a
-session with no title of its own takes it from one of your first messages, so up to 60
-characters of that can appear in `title`.
+idle seconds. **It carries no prompts and no replies.** The picker can show you those
+because you are looking at your own screen; a pipe cannot, so it doesn't. That includes the title:
+a session with no title of its own is named in the picker after one of your first messages, and
+here its `title` is an empty string. Use `session_id` or `project` to tell those apart. A title
+Claude gave itself, or your `/rename`, does come out, with one gap: sereno looks for Claude's title
+in the last 80 lines of the transcript (40 for an orphan), so in a long session where it was left
+further back `title` is empty too.
 
 ```bash
 sereno --json | jq -r '.sessions[] | select(.state=="waiting") | .title'
@@ -641,7 +644,7 @@ on it first.
 | `↑` `↓` / `j` `k` | move |
 | `ENTER` | open it |
 | `SPACE` | mark · `v` a range · `a` all · `i` invert · `d` everything idle over an hour |
-| `r` | open the marked ones, all at once — it asks where, if there is more than one place. In the list of past sessions you get when nothing is live, and in the one `--find` opens, it closes the picker without opening anything: use `ENTER`, one at a time |
+| `r` | open the marked ones, all at once — it asks where, if there is more than one place. It works the same in the list of past sessions you get when nothing is live, and in the one `--find` opens. A stopped session whose folder is gone is not opened, and it says so |
 | `c` | hand the marked ones over to another CLI — it asks which, where to open them, and remembers |
 | `n` | what they are **all** running, in one screen |
 | `x` | close the marked ones — asks first, and warns if any is mid-task; what you close stays closed |
@@ -668,7 +671,7 @@ Two of them copy something you cannot read on screen, on purpose: `project` show
 reply than you see. A click that copied what was painted would hand you back what you had just finished
 reading.
 
-Closing, handing over and, with live sessions, reopening do not drop you out of the picker.
+Closing, reopening with `r` and handing over do not drop you out of the picker.
 Closing four sessions and opening a fifth is one visit, not five.
 
 ### `--usage`
@@ -1019,11 +1022,21 @@ Until 1.30.2 this flag did nothing if you had a session open — see the CHANGEL
 
 ### `--stop` and `--stop-all` — stop live sessions from a script
 
-`--stop-all` closes every tmux session on the socket it watches (`claude-code` by default), whether
-or not Claude is running in it, with all its windows; `--stop <name>` stops one by its name. Both
+`--stop-all` closes the tmux sessions with Claude Code inside, on the socket it watches
+(`claude-code` by default), with all their windows; `--stop <name>` stops one by its name, whatever
+it runs. Both
 kill the tmux session and archive its registry entry — the same as marking and closing from the picker, but
 without opening it, for scripts and shortcuts. The name has to match exactly. Sessions that are
 not open in tmux are left alone, and the exit code is 1 if any you asked for was not stopped.
+
+"With Claude inside" means that sereno's registry noted it when it was opened, or that one of its
+panes has a Claude Code process, directly or under any other program. **That includes an editor**: one
+with Claude running in its own terminal panel, or a script that calls `claude -p`, is closed whole,
+with whatever was unsaved. Any other session on that socket stays open, and `--stop-all`
+says how many and which. If it cannot tell what a session runs, it does not close it, says so and
+exits with 1. `--close-sel all` and the other words that pick by state follow the same rule. The
+picker and `--list` still show every session on the socket; `--list` marks the ones without Claude,
+and `--hook` does not count them.
 
 ```bash
 sereno --stop-all         # Stopped 3 sessions.
@@ -1114,9 +1127,9 @@ means no notification. This mode exits with 0 except for usage errors.
 sereno --demo          # or SERENO_DEMO=1 sereno
 ```
 
-Invented sessions, invented projects: it reads none of yours. The one thing it can write is the
-last destination you choose in the `c` or `r` box. It covers the picker, `--list`, `--now` and `--json`;
-`--disk`, `--hoy`, `--find` and `--restore` have no demo and say so. **Use this for anything you publish.** The detail panel
+Invented sessions, invented projects: it reads none of yours, writes no file and opens
+nothing. It covers the picker, `--list`, `--now` and `--json`;
+`--disk`, `--hoy`, `--find`, `--restore` and `--add` have no demo and say so. **Use this for anything you publish.** The detail panel
 shows real prompts and real replies, so a screenshot of a session manager is an unusually
 efficient way to leak a client's work — the first take of the GIF above went out with customer
 names in it, which is why demo mode and a test that guards it both exist.
@@ -1170,7 +1183,8 @@ Anthropic, and asking costs a connection — which `sereno` does not make and, t
 `sereno` reads that file like any other, without ever learning where it came from. Run it or don't:
 with no file there is no cell in the header, the three `quota_*` fields of `--json` are `null`,
 `--watch` has no quota alert, and nothing else changes. It borrows the OAuth token Claude Code already keeps in your keychain (macOS
-only for now) and does nothing else with it — it never refreshes it, never writes it back, never prints it — and when the
+only for now) and does nothing else with it — it never refreshes it, never writes it back, never prints it, and
+never follows a redirect with it — and when the
 token has expired you get the last good reading, **with its age** once it is more than 15 minutes old,
 rather than a zero, which would read as "you have used nothing".
 
@@ -1281,8 +1295,8 @@ rest, Gemini and Antigravity included, is a list of past sessions to reopen.
   that has to own your workflow to work at all. Use one of those to spawn a fleet, then use this
   to see what the fleet is doing.
 - **write to a transcript, or to anything that belongs to a session.** It closes the sessions you
-  pick, and that's the only destructive thing in it. `--stop-all` closes every tmux session on the
-  socket it watches (`claude-code` by default), whether or not Claude is running in it.
+  pick, and that's the only destructive thing in it. `--stop-all` closes the ones with Claude inside
+  on the tmux socket it watches (`claude-code` by default) and leaves the rest open.
 - **open a connection.** `sereno` has no networking code at all, and a test in CI fails the build
   if any appears. What a handover passes to another agent is under *Privacy*.
 - **ask a model what it thinks.** Every state is composed in code from typed facts.
@@ -1525,18 +1539,24 @@ python3 tests/todos.py
 ```
 
 That is the same entry point CI uses, so there is no hand-written list to fall out of sync: it
-collects the whole folder, prints a line per file and ends with the count. There are eighty-four tests
+collects the whole folder, prints a line per file and ends with the count. There are eighty-eight tests
 today, and CI runs every one of them on macOS and Ubuntu across Python 3.8, 3.12 and 3.13. Most
 guard against something that fails **silently**, which is why they exist at all:
 
 - **`test_demo_aislado.py`** — demo mode must not return a single row that came from real disk.
   Plants a canary in a fake `HOME` and walks every function that reads data.
+  `test_demo_no_escribe.py` covers the other half: every command and every key, and not one file
+  touched.
 - **`test_i18n.py`** — every string printed goes through `_()` and has a Spanish entry with the
   same `{placeholders}`. It walks the AST, so a hardcoded phrase is caught too. English is the
   key, so a missing translation never crashes; it just quietly shows the wrong language.
 - **`test_sin_red.py`** — no sockets, and no external binary beyond the declared list.
 - **`test_contexto.py`** — the context bar can never read above 100%.
-- **`test_json_sin_conversacion.py`** — `--json` carries no prompt and no reply.
+- **`test_json_sin_conversacion.py`** — `--json` carries no prompt and no reply, not even as a title.
+- **`test_cuota_sin_redirecciones.py`** — two local servers, one redirecting to the other: the token
+  never reaches the second, and it is not sent over plain `http://` either.
+- **`test_stop_all_solo_claude.py`** — a real tmux with Claude sessions and others mixed: only the
+  first kind is closed.
 - **`test_uso.py`** — three lines of the same reply count once, cache read never joins the
   input, and reading only what is new gives exactly what reading the whole file gives.
 - **`test_recorrido.py`** — a loop is three failures of the *same* command, a sweep is two
@@ -1568,7 +1588,7 @@ House rules:
 - **A test you haven't seen fail doesn't count.** Break the code on purpose, watch it go red,
   then fix it. Half the tests here were written that way after the first version passed
   something it shouldn't have. Since 1.33.0 that ritual is a test of its own:
-  `tests/test_mutantes.py` breaks one hundred and eighty-two real guards, one at a time, on a copy of the
+  `tests/test_mutantes.py` breaks one hundred and ninety-nine real guards, one at a time, on a copy of the
   tree, and
   fails if any of them survives — or if an anchor no longer exists, which means the catalogue
   went stale and the entry has to be rewritten rather than quietly skipped.

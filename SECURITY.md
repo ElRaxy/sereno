@@ -69,8 +69,10 @@ README says what the published version does not have yet.
   It goes as an argument of that program, so other users of the machine may see it in `ps` while
   the new session is open.
 - It closes the sessions you mark with SPACE when you press `x`, and the ones you name with
-  `--stop`, `--close-sel` or `--stop-sel`. `--stop-all` closes every tmux session on the socket it
-  watches (`claude-code` by default), whether or not Claude is running in it, with all its windows.
+  `--stop`, `--close-sel` or `--stop-sel`. `--stop-all` closes the tmux sessions with
+  Claude Code inside, on the socket it watches (`claude-code` by default), with all their windows. An
+  editor that is running Claude in a panel of its own counts as one. A session it cannot identify
+  stays open.
 
 `tests/test_sin_red.py` walks the source and fails the build if a binary outside that list
 shows up, or if anything opens a socket. `sereno` has no telemetry, no update check and no
@@ -87,15 +89,17 @@ rates requires no network connection, and there is no online refresh.
 Homebrew and `install.sh` install it next to `sereno`. Nothing runs it unless you do. It reads the
 token Claude Code keeps in the macOS keychain (`Claude Code-credentials`), sends it to
 `api.anthropic.com` to ask how much of your plan you have used, and writes the percentages to
-`~/.sereno/cuota.json`. It never prints, refreshes or rewrites that token. `SERENO_CUOTA_URL`
-changes the address it is sent to and exists for the tests: don't set it. If you don't want the
+`~/.sereno/cuota.json`. It never prints, refreshes or rewrites that token, and it does not follow
+redirects: an answer that points elsewhere counts as an error. `SERENO_CUOTA_URL`
+changes the address it is sent to and exists for the tests: don't set it. It only accepts `https://`,
+or `http://` to this same machine. If you don't want the
 program, delete the file: `sereno` works without it.
 
 ## Your session text is on screen
 
 The panel shows the last prompt and the last reply of each session, so a screenshot of
 sereno is a screenshot of your work. Before recording or sharing anything, run it with
-`SERENO_DEMO=1`, which replaces every session with invented ones.
+`SERENO_DEMO=1`, which replaces every session with invented ones and writes no file.
 
 `--watch` sends a notification through your desktop's notification centre, which on macOS
 keeps a history. It sends the session's title and project folder. A title Claude generated for

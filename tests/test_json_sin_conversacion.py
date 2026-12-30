@@ -11,8 +11,13 @@ saber si los campos siguen ahi —sube por un color o por un texto—, asi que q
 consume esto necesita un numero que solo se mueva cuando algo deja de estar. La lista
 de abajo ES el esquema 1: quitar un campo o cambiarle el tipo sin subir el numero
 rompe a un tercero en silencio, y aqui se para antes.
+
+El titulo se comprueba aparte y con el programa entero. Una sesion sin titulo propio se
+ensena con la primera frase de un mensaje tuyo, y esa frase salia por aqui: la fila de
+pega de este test ya traia el titulo puesto, asi que no podia verlo. Ahora hay una sesion
+sin titulo por cada sitio del que `--json` saca filas.
 """
-import os, pathlib, sys
+import contextlib, io, json, os, pathlib, subprocess, sys, tempfile, time
 
 os.environ["SERENO_DEMO"] = "1"
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
@@ -66,8 +71,135 @@ SOBRE = {"sereno": str, "schema": int, "sessions": list,
          "codex_orphans": list}
 
 
-def main():
+def uuid_de(n):
+    return "%08d-2222-3333-4444-555555555555" % n
+
+
+def titulos(tmp):
+    """Fallos de `title` con el programa de verdad: cada via por la que llega una fila, con
+    una sesion sin titulo propio, y al lado las que si lo tienen."""
     fallos = []
+    proy = tmp / ".claude/projects/-home-alguien-tienda"
+    vivas = tmp / "registro/live"
+    bin_ = tmp / "bin"
+    for d in (proy, vivas, bin_):
+        d.mkdir(parents=True)
+
+    def transcript(n, hace, titulo=None):
+        lineas = [{"type": "user", "cwd": "/home/alguien/tienda", "message": {
+                      "role": "user", "content": SECRETO + " y cambia el logo de la tienda"}},
+                  {"type": "assistant", "message": {"role": "assistant", "content": [
+                      {"type": "text", "text": "hecho"}], "stop_reason": "end_turn"}}]
+        if titulo:
+            lineas.append({"type": "ai-title", "aiTitle": titulo})
+        f = proy / (uuid_de(n) + ".jsonl")
+        f.write_text("\n".join(json.dumps(x) for x in lineas) + "\n")
+        os.utime(f, (time.time() - hace, time.time() - hace))
+
+    def registra(n, *mas):
+        (vivas / ("%d.env" % n)).write_text("\n".join(
+            ("id=" + uuid_de(n), "project_dir='%s'" % proy, "cwd=/home/alguien/tienda",
+             "pid=", "title=tienda") + mas) + "\n")
+
+    def programa(nombre, texto):
+        (bin_ / nombre).write_text("#!/bin/sh\n" + texto)
+        (bin_ / nombre).chmod(0o755)
+
+    # Un tmux con una sesion y un `ps` con dos Codex: uno hijo de ella y otro suelto, los
+    # dos con el encargo escrito en su linea de ordenes, que es donde lo lleva de verdad.
+    programa("tmux", "[ -f '%s/sin-tmux' ] && exit 1\n"
+                     "printf 'cc-tienda\\t1788700000\\t0\\t\\t4242\\t$0\\n'\n" % tmp)
+    programa("ps", "cat <<'FIN'\n 4242 1 01:00 claude\n"
+                   " 4243 4242 01:00 codex exec -m modelo-a %s y sigue\n"
+                   " 4244 1 01:00 codex exec -m modelo-b %s y sigue\nFIN\n"
+                   % (SECRETO, SECRETO))
+    entorno = dict(os.environ, HOME=str(tmp), SERENO_REGISTRY=str(tmp / "registro"),
+                   SERENO_DIR=str(tmp), SERENO_CLAUDE_SESSIONS_DIR=str(tmp / "nada"),
+                   SERENO_LANG="en", PATH="%s:%s" % (bin_, os.environ["PATH"]))
+    for v in ("SERENO_DEMO", "CLAUDE_DEMO", "TMUX"):
+        entorno.pop(v, None)
+
+    def pide(caso, espera, *args):
+        r = subprocess.run([sys.executable, str(RAIZ / "sereno"), "--json", *args],
+                           capture_output=True, text=True, env=entorno, timeout=60)
+        if SECRETO in r.stdout:
+            fallos.append("%s: --json lleva tu primer mensaje dentro" % caso)
+        sobre = json.loads(r.stdout)
+        salen = {s["session_id"]: s["title"] for s in sobre["sessions"]}
+        if salen != {uuid_de(n): tit for n, tit in espera.items()}:
+            fallos.append("%s: los titulos son %r y no %r" % (caso, salen, espera))
+        return sobre
+
+    transcript(1, 5)                                    # la de tmux, por su registro
+    registra(1, "tmux_session=cc-tienda")
+    transcript(2, 5)                                    # viva, y tmux no la ve
+    transcript(3, 5, "Titulo de Claude")
+    transcript(4, 7200)                                 # historial
+    transcript(5, 7200, "Otro titulo")
+    transcript(6, 5)                                    # la renombraste: es cosa tuya
+    (proy / uuid_de(6)).mkdir()
+    (proy / uuid_de(6) / "custom-title.json").write_text('{"customTitle": "Mi nombre"}')
+    en_marcha = {1: "", 2: "", 3: "Titulo de Claude", 6: "Mi nombre"}
+    sobre = pide("vivas", en_marcha)
+    hijos = [h["model"] for s in sobre["sessions"] for h in s["codex_children"]]
+    if hijos != ["modelo-a"] or [h["model"] for h in sobre["codex_orphans"]] != ["modelo-b"]:
+        fallos.append("los Codex no salieron, asi que no se ha probado nada de ellos")
+    pide("vivas, con --usage", en_marcha, "--usage")
+    pide("vivas e historial", {**en_marcha, 4: "", 5: "Otro titulo"}, "--all")
+
+    # Sin nada vivo sale el historial, y sin historial, las huerfanas del registro.
+    (tmp / "sin-tmux").touch()
+    for n in (1, 2, 3, 6):
+        (proy / (uuid_de(n) + ".jsonl")).unlink()
+    pide("solo historial", {4: "", 5: "Otro titulo"})
+    for n in (4, 5):
+        (proy / (uuid_de(n) + ".jsonl")).unlink()
+    # El transcript de una huerfana puede no estar en la carpeta de siempre.
+    lejos = tmp / "lejos"
+    lejos.mkdir()
+    for n, titulo in ((7, None), (8, "Huerfana con titulo"), (9, None)):
+        transcript(n, 7200, titulo)
+        (proy / (uuid_de(n) + ".jsonl")).rename(lejos / (uuid_de(n) + ".jsonl"))
+        registra(n, *(("title=puesto-a-mano", "title_explicit=1") if n == 9 else ()))
+        f = vivas / ("%d.env" % n)
+        f.write_text(f.read_text().replace(str(proy), str(lejos)))
+    (vivas / "1.env").unlink()
+    pide("huerfanas", {7: "", 8: "Huerfana con titulo", 9: "puesto-a-mano"})
+    return fallos
+
+
+def vigilante():
+    """`--watch` lee las mismas filas, y su aviso tiene que seguir diciendo cual es: es tu
+    pantalla, no una tuberia, y un uuid no se reconoce."""
+    espacio = dict(ns)
+    exec(compile((RAIZ / "sereno").read_text(), "sereno", "exec"), espacio)
+    fila = {"name": uuid_de(1), "title_full": "Cambia el logo", "title": "Cambia el logo",
+            "_dicho": True, "attached": False, "meta": {}, "idle": 1.0,
+            "pulso": {"escribe": True, "herramienta": False}}
+    vueltas = [[fila], [dict(fila, idle=200.0, pulso={"escribe": False, "herramienta": False})]]
+    avisos = []
+
+    class Reloj:
+        strftime = staticmethod(time.strftime)
+        time = staticmethod(time.time)
+
+        @staticmethod
+        def sleep(_s):
+            if not vueltas:
+                raise KeyboardInterrupt
+
+    espacio.update(live_sessions=lambda **kw: vueltas.pop(0), time=Reloj,
+                   notifica=lambda titulo, cuerpo: avisos.append(cuerpo))
+    with contextlib.redirect_stdout(io.StringIO()):
+        espacio["watch"](cada=0)
+    return [] if avisos == ["Cambia el logo"] else [
+        "--watch ya no dice que sesion te espera: %r" % avisos]
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        fallos = titulos(pathlib.Path(tmp).resolve())
+    fallos += vigilante()
     fila = {
         "name": "una-sesion", "title": "t", "title_full": "t", "idle": 12.7,
         "attached": True, "mem_mb": 512.4, "pid": "999", "proyecto": "p", "rama": "b",
@@ -103,12 +235,11 @@ def main():
     if ns["ESQUEMA_JSON"] != ESQUEMA:
         fallos.append(f"el programa dice esquema {ns['ESQUEMA_JSON']} y este test "
                       f"describe el {ESQUEMA}: uno de los dos se quedo atras")
-    import io, json as _json, contextlib
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         ns["print_json"]([fila])
     try:
-        sobre = _json.loads(buf.getvalue())
+        sobre = json.loads(buf.getvalue())
     except Exception as e:
         sobre = None
         fallos.append(f"lo que imprime --json no es JSON: {e}")
