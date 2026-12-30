@@ -52,6 +52,18 @@ def main():
         if f not in FLAGS:
             fallos.append(f"{f} sale en --help y no esta en _FLAGS")
 
+    # Lo que la ayuda promete de tres ordenes, que prometia de mas: `--find` no mira los
+    # otros CLI, `--stop-all` no cierra lo que no es de Claude, y de `--json` se dice lo
+    # que no lleva y no un "nada de la conversacion" que un titulo ya desmiente.
+    linea = {f: next((l for l in ayuda.splitlines() if l.startswith("  sereno " + f)), "")
+             for f in ("--json", "--find", "--stop-all")}
+    if "no prompt and no reply" not in linea["--json"] or "conversation" in linea["--json"]:
+        fallos.append(f"--help no dice que se queda fuera de --json: {linea['--json']!r}")
+    if "Claude Code sessions" not in linea["--find"] or "every" in linea["--find"]:
+        fallos.append(f"--help dice que --find lo busca todo: {linea['--find']!r}")
+    if "Claude" not in linea["--stop-all"]:
+        fallos.append(f"--help no dice que cierra --stop-all: {linea['--stop-all']!r}")
+
     # Y la inversa: todo flag DESPACHADO en main() (por `"--x" in argv` o
     # argv.index("--x")) tiene que estar en la tabla. El control de arriba mira
     # docstring -> tabla; sin este, un handler nuevo cuyo flag nadie registro sale

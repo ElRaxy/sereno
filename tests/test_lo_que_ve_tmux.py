@@ -22,12 +22,12 @@ import types
 
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 
-# session_name, session_created, session_attached, pane_title, pane_pid
+# session_name, session_created, session_attached, pane_title, pane_pid, session_id
 SALIDA = (
-    "claude-strev\t1756600000\t1\tArreglar el panel\t4321\n"
-    "claude-web\t1756600100\t0\tmac-de-alex.local\t4322\n"     # titulo generico
-    "claude-web\t1756600100\t0\totro panel de la misma\t9999\n"  # 2o panel: se ignora
-    "claude-api\t1756600200\t0\t✳ Con adorno delante\t4323\n"
+    "claude-strev\t1756600000\t1\tArreglar el panel\t4321\t$0\n"
+    "claude-web\t1756600100\t0\tmac-de-alex.local\t4322\t$1\n"     # titulo generico
+    "claude-web\t1756600100\t0\totro panel de la misma\t9999\t$1\n"  # 2o panel: se ignora
+    "claude-api\t1756600200\t0\t✳ Con adorno delante\t4323\t$2\n"
     "linea rota sin columnas\n"
 )
 
@@ -82,6 +82,8 @@ def main():
         fallos.append("no se distingue una sesion enganchada de una suelta")
     if por_nombre.get("claude-strev", (None,) * 5)[4] != "4321":
         fallos.append("se pierde el pid del panel")
+    if [f[5] for f in filas] != ["$0", "$1", "$2"]:
+        fallos.append("se pierde el identificador de la sesion, que es por el que se cierra")
 
     # ── la guarda: sin binario no se pregunta ────────────────────────────────
     sub = con(str(RAIZ / "no-existe-este-binario"), stdout=SALIDA)

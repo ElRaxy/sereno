@@ -37,6 +37,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 SERVICIO = "Claude Code-credentials"
@@ -99,6 +100,36 @@ def credencial():
             "plan": oauth.get("subscriptionType") or None}
 
 
+class _NoSigas(urllib.request.HTTPRedirectHandler):
+    """Una redireccion es un fallo, no un camino.
+
+    `urllib` las sigue solo y copia en la peticion nueva las cabeceras de la primera, la del
+    token incluida: quien conteste a esa direccion elegiria a donde va la credencial. No se
+    distingue si apunta al mismo sitio o a otro, porque este endpoint no tiene por que
+    redirigir a ninguno. Con `None`, `urllib` lo da por error y sale por `HTTPError`.
+    """
+
+    def redirect_request(self, *a, **kw):
+        return None
+
+
+REDIRIGE = (301, 302, 303, 307, 308)
+
+
+def vale(url):
+    """Si a esa direccion se le puede mandar el token: `https://`, o esta misma maquina.
+
+    Por `http://` iria sin cifrar. Lo local se deja para las pruebas. Se mira el servidor ya
+    separado y no como empieza el texto: `http://127.0.0.1@otro.sitio` va a `otro.sitio`.
+    """
+    try:
+        p = urllib.parse.urlsplit(url)
+        return bool(p.hostname) and (p.scheme == "https" or (
+            p.scheme == "http" and p.hostname in ("127.0.0.1", "localhost")))
+    except ValueError:
+        return False
+
+
 def consulta(token, url=None):
     """(http_status, payload, espera_pedida). Sin veredicto: solo lo que contesto.
 
@@ -110,8 +141,12 @@ def consulta(token, url=None):
         "anthropic-beta": "oauth-2025-04-20",
         "Accept": "application/json",
     })
+    pasos = [_NoSigas]
+    if pet.type == "http":
+        # Solo puede ser esta maquina, y con un proxy puesto el token iria a el sin cifrar.
+        pasos.append(urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.urlopen(pet, timeout=TOPE_SEG) as r:
+        with urllib.request.build_opener(*pasos).open(pet, timeout=TOPE_SEG) as r:
             cuerpo = r.read().decode("utf-8", "replace")
             try:
                 return r.getcode(), json.loads(cuerpo), None
@@ -187,6 +222,9 @@ def compone(anterior, plan=None, http_status=None, payload=None, error=None,
         return {"session_pct": p["session_pct"], "weekly_pct": p["weekly_pct"],
                 "resets_at": p["resets_at"], "plan": plan,
                 "fetched_at": t, "http_status": http_status, "error": None}
+    if not error and http_status in REDIRIGE:
+        # Sin la direccion nueva: la elige quien contesta, y esto acaba en un fichero.
+        error = "http %s: redirige a otra direccion y no se sigue" % http_status
     return {"session_pct": anterior.get("session_pct"),
             "weekly_pct": anterior.get("weekly_pct"),
             "resets_at": anterior.get("resets_at"),
@@ -207,6 +245,11 @@ def una_pasada(destino=None, url=None, token_cacheado=None):
     """(hechos, espera_pedida). `token_cacheado` es para el bucle: evita volver a pedir
     el secreto al llavero cuando el item no se ha tocado."""
     anterior = previo(destino)
+    if not vale(url or URL):
+        # Antes de abrir el llavero: si no hay a quien darselo, no hace falta leerlo.
+        h = compone(anterior, error="la direccion no es https: no se le manda el token")
+        escribe(h, destino)
+        return h, 0
     cred = token_cacheado or credencial()
     if cred.get("error"):
         h = compone(anterior, error=cred["error"])

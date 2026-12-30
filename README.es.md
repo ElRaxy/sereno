@@ -534,10 +534,13 @@ ya sabías.
 
 `--json` te da tus sesiones vivas con un `state` estable
 (`writing` · `in_command` · `waiting` · `stopped` · `unknown`), sus cifras de contexto, la
-memoria y los segundos parada. **No lleva respuestas ni prompts enteros.** El selector puede
-enseñártelos porque estás mirando tu propia pantalla; un pipe no, así que no lo hace. Con una
-excepción: una sesión sin título propio lo saca de uno de tus primeros mensajes, así que hasta 60
-caracteres suyos pueden salir en `title`.
+memoria y los segundos parada. **No lleva prompts ni respuestas.** El selector puede
+enseñártelos porque estás mirando tu propia pantalla; un pipe no, así que no lo hace. Tampoco en el
+título: una sesión sin título propio se llama en el selector como uno de tus primeros mensajes, y
+aquí su `title` es una cadena vacía. Para distinguirlas están `session_id` y `project`. El título
+que se puso Claude, o tu `/rename`, sí sale, con un hueco: el de Claude se busca en las últimas 80
+líneas del transcript (40 en una huérfana), así que en una sesión larga donde quedó más atrás `title`
+también sale vacío.
 
 ```bash
 sereno --json | jq -r '.sessions[] | select(.state=="waiting") | .title'
@@ -613,7 +616,7 @@ línea de tmux filtra por él antes de dividir.
 | `↑` `↓` / `j` `k` | moverse |
 | `ENTER` | abrirla |
 | `SPACE` | marcar · `v` un rango · `a` todas · `i` invertir · `d` las paradas más de una hora |
-| `r` | abrir las marcadas de una vez — pregunta dónde, si hay más de un sitio. En la lista de sesiones pasadas que sale cuando no hay nada vivo, y en la que abre `--find`, cierra el selector sin abrir nada: usa `ENTER`, de una en una |
+| `r` | abrir las marcadas de una vez — pregunta dónde, si hay más de un sitio. Va igual en la lista de sesiones pasadas que sale cuando no hay nada vivo, y en la que abre `--find`. Una parada cuya carpeta ya no existe no se abre, y lo dice |
 | `c` | entregar las marcadas a otro CLI — pregunta a cuál, dónde abrirlas, y lo recuerda |
 | `n` | qué están ejecutando **todas**, en una pantalla |
 | `x` | cerrar las marcadas — pregunta antes, y avisa si alguna está a media tarea; lo que cierras se queda cerrado |
@@ -639,7 +642,7 @@ Dos de ellos copian a propósito algo que no se puede leer en pantalla: `project
 `docs-site · main` y copia `/Users/you/code/docs-site`, y la cabecera de la respuesta copia más de
 lo que se ve. Un click que copiara lo pintado te devolvería justo lo que acabas de leer.
 
-Cerrar, relevar y, con sesiones vivas, reabrir no te echan del selector. Cerrar cuatro sesiones y abrir una quinta es una visita,
+Cerrar, reabrir con `r` y relevar no te echan del selector. Cerrar cuatro sesiones y abrir una quinta es una visita,
 no cinco.
 
 ### `--usage`
@@ -987,11 +990,21 @@ Hasta la 1.30.2 este flag no hacía nada si tenías una sesión abierta — ver 
 
 ### `--stop` y `--stop-all` — parar sesiones vivas desde un script
 
-`--stop-all` cierra todas las sesiones de tmux del socket que vigila (`claude-code` de fábrica),
-corra o no Claude dentro, con todas sus ventanas; `--stop <nombre>` para una por su nombre. Las dos
+`--stop-all` cierra las sesiones de tmux que llevan Claude Code dentro, en el socket que vigila
+(`claude-code` de fábrica), con todas sus ventanas; `--stop <nombre>` para una por su nombre, corra lo
+que corra. Las dos
 matan la sesión de tmux y archivan su entrada del registro — lo mismo que marcarla y cerrarla desde el
 selector, pero sin abrirlo, para scripts y atajos. El nombre tiene que ser exacto. Las que no están
 abiertas en tmux no se tocan, y el código de salida es 1 si alguna de las pedidas no se paró.
+
+«Con Claude dentro» es que el registro de sereno la apuntó al abrirse, o que alguno de sus paneles tiene
+un proceso de Claude Code, directamente o debajo de cualquier otro programa. **También un editor**: uno
+con Claude en su panel de terminal, o un script que llama a `claude -p`, se cierra entero, con lo que
+esté sin guardar. Cualquier otra sesión de ese socket sigue
+abierta, y `--stop-all` dice cuántas y cuáles. Si no puede saber qué corre en una, no la cierra, lo
+dice y sale con 1. `--close-sel all` y las demás palabras que eligen por estado siguen la misma regla.
+El selector y `--list` siguen enseñando todas las sesiones del socket; `--list` marca las que no llevan
+Claude, y `--hook` no las cuenta.
 
 ```bash
 sereno --stop-all         # Paradas 3 sesiones.
@@ -1086,9 +1099,9 @@ elegible no hay aviso. Este modo sale con 0 salvo errores de uso.
 sereno --demo          # o SERENO_DEMO=1 sereno
 ```
 
-Sesiones inventadas, proyectos inventados: no lee ninguna tuya. Lo único que puede escribir es el
-último destino que elijas en el cuadro de `c` o de `r`. Vale para el selector, `--list`, `--now` y `--json`;
-`--disk`, `--hoy`, `--find` y `--restore` no tienen demo y lo dicen. **Úsalo para cualquier cosa que publiques.** El panel
+Sesiones inventadas, proyectos inventados: no lee ninguna tuya, no escribe ningún fichero y no abre
+nada. Vale para el selector, `--list`, `--now` y `--json`;
+`--disk`, `--hoy`, `--find`, `--restore` y `--add` no tienen demo y lo dicen. **Úsalo para cualquier cosa que publiques.** El panel
 de detalle enseña prompts y respuestas reales, así que una captura de un gestor de sesiones es
 una forma sorprendentemente eficaz de publicar el trabajo de un cliente — la primera toma del GIF
 de arriba salió con nombres de clientes dentro, y por eso existen el modo demo y un test que lo
@@ -1144,7 +1157,7 @@ hacer. Así que lo pregunta `sereno-cuota`, que escribe `~/.sereno/cuota.json`, 
 fichero como leería cualquier otro, sin enterarse de dónde salió. Lo ejecutas o no: sin fichero no hay
 celda en la cabecera, los tres campos `quota_*` de `--json` valen `null`, `--watch` no avisa de la cuota, y no cambia nada más. Toma
 prestado el token OAuth que Claude Code ya tiene en tu llavero (de momento, solo en macOS) y no hace nada más con él — no lo
-refresca, no lo reescribe y no lo imprime — y si ha caducado te enseña la última lectura buena, **con
+refresca, no lo reescribe, no lo imprime y no sigue una redirección con él — y si ha caducado te enseña la última lectura buena, **con
 su edad** cuando pasa de 15 minutos, en vez de un cero, que se leería como «no has gastado nada».
 
 Las de Codex, Gemini y Antigravity salen de sus propias carpetas de historial y se reabren con el
@@ -1251,8 +1264,8 @@ Lo demás, Gemini y Antigravity incluidos, es una lista de sesiones pasadas para
   adueñarse de tu flujo de trabajo para funcionar. Usa uno de esos para levantar una flota, y luego
   este para ver qué está haciendo.
 - **escribir en un transcript, ni en nada que sea de una sesión.** Cierra las sesiones que le
-  marques, y esa es toda la destrucción que lleva dentro. `--stop-all` cierra todas las sesiones de
-  tmux del socket que vigila (`claude-code` de fábrica), corra o no Claude dentro.
+  marques, y esa es toda la destrucción que lleva dentro. `--stop-all` cierra las que llevan
+  Claude dentro en el socket de tmux que vigila (`claude-code` de fábrica) y deja abiertas las demás.
 - **abrir una conexión.** `sereno` no tiene una sola línea de red, y un test del CI tumba la build
   si aparece alguna. Lo que un relevo le pasa a otro agente está en *Privacidad*.
 - **preguntarle a un modelo qué le parece.** Cada estado lo compone el código a partir de hechos
@@ -1492,18 +1505,23 @@ python3 tests/todos.py
 ```
 
 Es la misma entrada que usa el CI, así que no hay lista escrita a mano que se quede atrás: recoge
-la carpeta entera, imprime una línea por fichero y termina con la cuenta. Hoy son ochenta y cuatro tests,
+la carpeta entera, imprime una línea por fichero y termina con la cuenta. Hoy son ochenta y ocho tests,
 y el CI los corre todos en macOS y Ubuntu contra Python 3.8, 3.12 y 3.13. Casi todos vigilan algo
 que falla **en silencio**, que es justo por lo que existen:
 
 - **`test_demo_aislado.py`** — el modo demo no puede devolver ni una fila que venga del disco de
   verdad. Planta un canario en un `HOME` de mentira y recorre todas las funciones que leen datos.
+  `test_demo_no_escribe.py` cubre la otra mitad: cada orden y cada tecla, y ni un fichero tocado.
 - **`test_i18n.py`** — cada cadena que se imprime pasa por `_()` y tiene traducción con los mismos
   `{huecos}`. Recorre el AST, así que también caza una frase escrita a pelo. El inglés es la clave,
   así que una traducción que falta no revienta: aparece en el idioma equivocado y ya.
 - **`test_sin_red.py`** — ni sockets, ni un binario externo fuera de la lista declarada.
 - **`test_contexto.py`** — la barra de contexto no puede pasar del 100%.
-- **`test_json_sin_conversacion.py`** — `--json` no lleva dentro ni prompt ni respuesta.
+- **`test_json_sin_conversacion.py`** — `--json` no lleva dentro ni prompt ni respuesta, tampoco de título.
+- **`test_cuota_sin_redirecciones.py`** — dos servidores locales, uno que redirige al otro: el token
+  no llega nunca al segundo, y tampoco se manda por `http://` a secas.
+- **`test_stop_all_solo_claude.py`** — un tmux de verdad con sesiones de Claude y otras mezcladas: solo
+  se cierran las primeras.
 - **`test_uso.py`** — tres líneas de la misma respuesta cuentan una vez, la caché leída no se
   suma nunca con la entrada, y leer solo lo nuevo da exactamente lo que leerlo entero.
 - **`test_recorrido.py`** — un bucle son tres fallos del *mismo* comando, un barrido son dos
@@ -1527,7 +1545,7 @@ Normas de la casa:
 - **Un test que no has visto fallar no vale.** Rompe el código a propósito, míralo ponerse rojo y
   arréglalo. La mitad de estos se escribieron así, después de que la primera versión diera por
   bueno algo que no lo era. Desde la 1.33.0 ese ritual es un test más:
-  `tests/test_mutantes.py` rompe ciento ochenta y dos guardas de verdad, una a una, sobre una copia del
+  `tests/test_mutantes.py` rompe ciento noventa y nueve guardas de verdad, una a una, sobre una copia del
   árbol, y
   falla si alguna sobrevive — o si un ancla ya no existe, que quiere decir que el catálogo se quedó
   viejo y hay que reescribir la entrada en vez de saltarla en silencio.
