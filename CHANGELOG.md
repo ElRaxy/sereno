@@ -1,6 +1,27 @@
 # Changelog
 
-## Unreleased
+## 1.44.0
+
+**Up to 1.43.0 the demo could show your own data.** `sereno --demo --disk` read your real history and
+printed your project names and session titles (since 1.15.0), and `--demo` showed your real plan quota
+(since 1.41.0), while the README said to use it for anything you publish. If you published a capture of
+either, check it. In 1.44.0 the demo shows no session, project or quota of yours.
+
+**Hasta la 1.43.0 la demo podía enseñar lo tuyo.** `sereno --demo --disk` leía tu historial de verdad y
+sacaba los nombres de tus proyectos y los títulos de tus sesiones (desde la 1.15.0), y `--demo` enseñaba
+tu cuota real del plan (desde la 1.41.0), mientras el README decía que lo usaras para cualquier cosa que
+publicaras. Si publicaste una captura de alguno, revísala. En la 1.44.0 la demo no enseña sesiones,
+proyectos ni cuota tuyos.
+
+**Up to 1.43.0, inside tmux, a session's title could run a command.** Opening several sessions at once with
+`r`, or a handover, gave tmux the title and the folder as they were, and with certain text in them tmux 3.4,
+the one in Ubuntu 24.04, could run a command; 3.8a does not. Titles are written by the model, so the text can
+come from something it read. It goes back to 1.25.0. If you use sereno inside tmux, upgrade.
+
+**Hasta la 1.43.0, dentro de tmux, el título de una sesión podía ejecutar una orden.** Al abrir varias a la
+vez con `r`, o en un relevo, el título y la carpeta iban a tmux tal cual, y con cierto texto dentro la 3.4,
+que es la de Ubuntu 24.04, podía ejecutar una orden; la 3.8a no. Los títulos los escribe el modelo, así que ese
+texto puede salir de algo que haya leído. Viene de la 1.25.0. Si usas sereno dentro de tmux, actualiza.
 
 - `--restore` (alias `--restaurar`) prepara y ejecuta la recuperación de sesiones de
   Claude Code desde snapshots externos anteriores al arranque. Excluye las ya vivas,
@@ -44,6 +65,15 @@
 - `r` abre las marcadas también cuando no queda ninguna sesión viva y en la lista de `--find`. Cerraba el
   selector sin abrir nada. Las paradas cuya carpeta ya no existe no se abren ni se cuentan, y se dice.
 - La demo no escribe ningún fichero. Los cuadros de `c` y `r` cambiaban tu último destino guardado, y `--add` tu registro.
+- Abrir el selector ya no borra la terminal. Se llevaba la pantalla y todo su historial, desde siempre, y con ellos
+  los aciertos que `--find` acababa de escribir.
+- Lo que haya en un título, un mensaje o el nombre de una carpeta ya no le da órdenes a tu terminal. Uno con las de
+  color o las de borrar la pantalla las ejecutaba en `--list`, `--now`, `--hoy`, `--disk`, `--find` y en las huérfanas.
+  Tampoco el título que Claude Code le pone a tmux.
+- Un historial estropeado ya no cierra el programa. Se salta lo que no se entiende, enseña lo demás y al acabar dice
+  qué fichero es. `--disk` fallaba también con uno vacío.
+- En el filtro (`/`) se puede escribir todo. La `n` abría la vista de `n`, la `?` la ayuda, y las tildes y la eñe se perdían.
+- En la demo, ENTER cerraba el selector sin decir nada. Ahora dice que ahí no se abre nada y te deja en la lista.
 - `--help` ya no dice que `--find` busca en todos los transcripts ni que `--stop-all` para cualquier sesión.
 - El briefing solo se escribe en `~/.warp/launch_configurations/` cuando el relevo se abre
   en Warp, y con permisos `0600`. Con tmux o Terminal.app quedaba ahí sin que nadie lo
@@ -1526,8 +1556,8 @@ the markers. With both signals in one case, turning off either half of the detec
 green — measured, not assumed.
 
 **And `--watch` was verified end to end for the first time**, against real sessions rather than a
-unit test: it fired on `lesbainsdeazahara.net imágenes home`, whose turn closed at 14:51:46, at
-14:51, and on `BioOnline` (14:52:37) at 14:52. Same minute, inside the polling interval — not the
+unit test: it fired on `home page images`, whose turn closed at 14:51:46, at
+14:51, and on `cart fixes` (14:52:37) at 14:52. Same minute, inside the polling interval — not the
 ninety seconds late it would have been before 1.16.0.
 
 ## 1.19.0

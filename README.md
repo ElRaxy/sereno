@@ -398,12 +398,6 @@ much of your plan you have spent and writes `~/.sereno/cuota.json`, which `seren
 like any other file. It is a separate program on purpose: `sereno` makes no network calls and
 that one does. You never have to run it; without it there is simply no quota cell.
 
-> **This page describes `main`.** Homebrew and Releases give you 1.43.0, which does not have what
-> the [changelog](CHANGELOG.md) lists under *Unreleased*: `--restore`, the live Codex rows, and the
-> fixes to `--stop`, `--find` and the handover. In 1.43.0 `--stop my` also closes `my-branch`, and
-> the handover box does not say that Codex and Claude start without asking for permission. The
-> one-liner and *With git* give you `main`.
-
 **With Homebrew**
 
 ```bash
@@ -1046,8 +1040,6 @@ To stop sessions but leave them **resumable** instead of archiving them, use `--
 
 ### Restore after a crash
 
-*Only in `main` for now: 1.43.0 does not have it.*
-
 `sereno --restore` (alias `--restaurar`) reads a snapshot written by an **external tool**
 before a restart or power cut. Sereno does not create these snapshots and never restores
 sessions automatically. It prints the plan and asks `[y/N]` on a terminal; without a terminal
@@ -1588,7 +1580,7 @@ House rules:
 - **A test you haven't seen fail doesn't count.** Break the code on purpose, watch it go red,
   then fix it. Half the tests here were written that way after the first version passed
   something it shouldn't have. Since 1.33.0 that ritual is a test of its own:
-  `tests/test_mutantes.py` breaks two hundred and nine real guards, one at a time, on a copy of the
+  `tests/test_mutantes.py` breaks two hundred and thirty-one real guards, one at a time, on a copy of the
   tree, and
   fails if any of them survives — or if an anchor no longer exists, which means the catalogue
   went stale and the entry has to be rewritten rather than quietly skipped.

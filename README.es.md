@@ -369,12 +369,6 @@ llevas gastado del plan y escribe `~/.sereno/cuota.json`, que `sereno` lee como 
 otro fichero. Es un programa aparte a propósito —`sereno` no hace red y ese sí— y no estás
 obligado a ejecutarlo nunca: sin él simplemente no hay celda de cuota.
 
-> **Esta página describe `main`.** Homebrew y Releases te dan la 1.43.0, que no tiene lo que el
-> [registro de cambios](CHANGELOG.md) apunta en *Unreleased*: `--restore`, las filas de los Codex
-> en marcha y los arreglos de `--stop`, `--find` y el relevo. En la 1.43.0 `--stop my` también
-> cierra `my-branch`, y el cuadro del relevo no dice que Codex y Claude arrancan sin pedir permiso.
-> *La de una línea* y *Con git* te dan `main`.
-
 **Con Homebrew**
 
 ```bash
@@ -1014,8 +1008,6 @@ Para parar sesiones pero dejarlas **reanudables** en vez de archivarlas, usa `--
 
 ### Restaurar tras un corte
 
-*De momento solo en `main`: la 1.43.0 no lo tiene.*
-
 `sereno --restore` (alias `--restaurar`) lee un snapshot escrito por una **herramienta externa**
 antes de un reinicio o corte de corriente. Sereno no crea estos snapshots ni restaura sesiones
 automáticamente. Imprime el plan y pregunta `[y/N]` en una terminal; sin terminal solo imprime
@@ -1546,7 +1538,7 @@ Normas de la casa:
 - **Un test que no has visto fallar no vale.** Rompe el código a propósito, míralo ponerse rojo y
   arréglalo. La mitad de estos se escribieron así, después de que la primera versión diera por
   bueno algo que no lo era. Desde la 1.33.0 ese ritual es un test más:
-  `tests/test_mutantes.py` rompe doscientas nueve guardas de verdad, una a una, sobre una copia del
+  `tests/test_mutantes.py` rompe doscientas treinta y una guardas de verdad, una a una, sobre una copia del
   árbol, y
   falla si alguna sobrevive — o si un ancla ya no existe, que quiere decir que el catálogo se quedó
   viejo y hay que reescribir la entrada en vez de saltarla en silencio.
