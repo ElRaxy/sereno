@@ -186,6 +186,75 @@ def read_entry(path):
     return data
 
 
+# ─────────────── una linea del historial, con los tipos que toca ───────────────
+# El historial lo escribe otro programa, y un fichero se estropea. Los tipos se miran aqui, una
+# vez, y no en cada sitio que los usa: un `cwd` con un numero dentro cerraba el selector y todas
+# las listas, con las demas sesiones detras.
+_TIPOS_LINEA = dict(
+    {k: str for k in ("type", "subtype", "cwd", "gitBranch", "aiTitle", "customTitle",
+                      "lastPrompt", "timestamp", "id", "tool_use_id", "name", "text", "model",
+                      "stop_reason", "role", "thread_name", "updated_at", "branch")},
+    **{k: int for k in ("input_tokens", "output_tokens", "cache_read_input_tokens",
+                        "cache_creation_input_tokens", "ephemeral_5m_input_tokens",
+                        "ephemeral_1h_input_tokens", "preTokens")},
+    totalCostUSD=(int, float),
+    **{k: dict for k in ("message", "usage", "cache_creation", "compactMetadata",
+                         "modelUsage", "meta", "payload", "git")})
+# Mas tokens o mas dolares que esto no los hay: es un fichero estropeado. Y uno de cuatrocientas
+# cifras, o un infinito, revienta al echar la cuenta.
+_TOPE_CIFRA = 10 ** 12
+# Los ficheros que traian algo raro en esta ejecucion. Los dice `dice_raros()` al acabar.
+RAROS = set()
+
+
+def lee_linea(raw, de=None):
+    """Una linea del historial `de`, en un diccionario, o None si no lo es.
+
+    Lo que no trae su tipo se quita, el resto se queda, y el fichero va a `RAROS`. La que no se
+    puede leer no cuenta como rara: la ultima esta a medio escribir en cualquier sesion abierta.
+    """
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", "replace")
+    try:
+        j = json.loads(raw)
+        if "\\ud" in raw or "\\uD" in raw:
+            # Medio emoji: el CLI recorta el texto y lo parte. Ni se imprime ni lo pinta curses.
+            j = json.loads(json.dumps(j, ensure_ascii=False).encode("utf-8", "replace"))
+    except Exception:
+        return None
+    raro = not isinstance(j, dict)
+    por_mirar = [] if raro else [j]
+    while por_mirar:
+        d = por_mirar.pop()
+        for k in [k for k in d if k in _TIPOS_LINEA]:
+            v = d[k]
+            if (not isinstance(v, _TIPOS_LINEA[k])
+                    or isinstance(v, (int, float)) and not 0 <= v <= _TOPE_CIFRA
+                    or k == "cwd" and "\0" in v):        # ninguna carpeta lo lleva
+                raro = raro or v is not None         # un `null` es que no hay, y es normal
+                del d[k]
+            elif isinstance(v, dict):
+                por_mirar.append(v)
+        if isinstance(d.get("content"), list):
+            por_mirar += [b for b in d["content"] if isinstance(b, dict)]
+    if raro and de is not None:
+        RAROS.add(str(de))
+    return j if isinstance(j, dict) else None
+
+
+def dice_raros(tope=3):
+    """Que ficheros traian algo que no se entiende: por stderr y al acabar, que la lista es lo
+    primero. Al abrir una terminal, no: ahi va una linea y no es esta."""
+    if not RAROS or "--hook" in sys.argv:
+        return
+    print("\n" + _("{n} history file(s) with something sereno does not understand, skipped:",
+                   n=len(RAROS)), file=sys.stderr)
+    for p in sorted(RAROS)[:tope]:
+        print("  " + p, file=sys.stderr)
+    if len(RAROS) > tope:
+        print("  " + _("and {n} more", n=len(RAROS) - tope), file=sys.stderr)
+
+
 def alive(pid):
     """Vivo = el PID existe Y su linea de comando menciona claude (evita reuso de PID)."""
     if not pid or not str(pid).isdigit() or int(pid) <= 1:
@@ -717,7 +786,7 @@ def raiz_repo(d):
         return _RAICES[d]
     p, raiz = pathlib.Path(d), ""
     for _nivel in range(20):
-        if (p / ".git").exists():
+        if os.path.exists(p / ".git"):       # el de `pathlib` lanza sin permiso: visto en la 3.9
             raiz = str(p)
             break
         if p.parent == p:
@@ -1022,10 +1091,10 @@ def pulso(e, secs=90, fino=True):
     pendientes, ultimo_tool, extra, toca = set(), False, {}, []
     cerrado = None
     crudos = []
-    for raw in ultimas_lineas(t, 80):
-        try:
-            j = json.loads(raw)
-        except Exception:
+    cola = ultimas_lineas(t, 80)
+    for raw in cola:
+        j = lee_linea(raw, t)
+        if j is None:
             continue
         crudos.append(j)
         for k in ("cwd", "gitBranch", "lastPrompt", "aiTitle"):
@@ -1111,6 +1180,8 @@ def pulso(e, secs=90, fino=True):
             # decirle algo— y sin esta rama figuraba como "escribiendo" durante los 90
             # segundos siguientes, que es justo cuando la miras.
             cerrado = _interrumpida(j, bloques)
+    if cola and not crudos:
+        RAROS.add(str(t))         # ni una linea que se deje leer: no es la que esta a medias
     if toca:
         # Se resuelve al final porque el `cwd` sale de esta misma pasada y las primeras
         # lineas pueden llegar antes que el.
@@ -1161,9 +1232,8 @@ def ai_title(e):
     if not t:
         return ""
     for raw in reversed(ultimas_lineas(t, 40)):
-        try:
-            j = json.loads(raw)
-        except Exception:
+        j = lee_linea(raw, t)
+        if j is None:
             continue
         if j.get("aiTitle"):
             return j["aiTitle"]
@@ -1181,9 +1251,10 @@ def custom_title(e):
     t = (e or {}).get("_transcript")
     if not t:
         return ""
+    p = t.parent / t.stem / "custom-title.json"
     try:
-        j = json.loads((t.parent / t.stem / "custom-title.json").read_text("utf-8"))
-    except Exception:
+        j = lee_linea(p.read_bytes(), p) or {}
+    except OSError:
         return ""
     return (j.get("customTitle") or "").strip()
 
@@ -1517,8 +1588,8 @@ def hay_sitio(ruta):
         # ausencia que la guarda decia evitar. Medido: un directorio que existe, con el
         # padre a 000, daba `hay_sitio` False y hundia la fila.
         existe = stat.S_ISDIR(os.stat(ruta).st_mode)
-    except (FileNotFoundError, NotADirectoryError):
-        existe = False                    # esto SI es una ausencia, y es el caso normal
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        existe = False                    # esto SI es una ausencia; ValueError, un nulo en la ruta
     except OSError:
         existe = True                     # cualquier otro error al mirar no lo es
     if len(_CACHE_SITIO) > 400:
@@ -2194,9 +2265,8 @@ def buscar(aguja, limite=200, todo=False):
         for linea in crudo.split(b"\n"):
             if a not in plano(linea):
                 continue
-            try:
-                j = json.loads(linea)
-            except Exception:
+            j = lee_linea(linea, p)
+            if j is None:
                 continue
             for quien, texto in _dichos(j):
                 frag = _fragmento(texto, aguja)
@@ -3847,13 +3917,12 @@ def _clean(t):
     return t
 
 
-def _user_texts(blob):
+def _user_texts(blob, de=None):
     """Mensajes escritos por el usuario dentro de un trozo de transcript."""
     out = []
     for raw in blob.splitlines():
-        try:
-            d = json.loads(raw)
-        except Exception:
+        d = lee_linea(raw, de)
+        if d is None:
             continue
         if d.get("type") != "user" or d.get("isSidechain"):
             continue
@@ -4063,9 +4132,8 @@ def _uso(path, tope=None):
                 if (b'"usage"' not in raw and b'cost-state' not in raw
                         and b'compact_boundary' not in raw):
                     continue
-                try:
-                    j = json.loads(raw)
-                except Exception:
+                j = lee_linea(raw, path)
+                if j is None:
                     continue
                 tipo = j.get("type")
                 if tipo == "system" and j.get("subtype") == "compact_boundary":
@@ -4377,7 +4445,7 @@ def first_user_text(path, minlen=25, tope=FRASE_MAX):
     reconocibles y el ultimo da basura ('Continua', 'Si procede'), porque una
     conversacion larga acaba en monosilabos. Por eso la fuente es la cabecera.
     """
-    for t in _user_texts(_head(path)):
+    for t in _user_texts(_head(path), path):
         t = _strip_saludo(t)
         if len(t) >= minlen:
             t = _primera_frase(t, tope)
@@ -4387,7 +4455,7 @@ def first_user_text(path, minlen=25, tope=FRASE_MAX):
 
 def last_user_text(path, minlen=40):
     """Ultima instruccion sustancial: no sirve de titulo, si de 'donde se quedo'."""
-    found = [t for t in _user_texts(_tail(path)) if len(t) >= minlen]
+    found = [t for t in _user_texts(_tail(path), path) if len(t) >= minlen]
     if not found:
         try:
             if path.stat().st_size > 512 * 1024:
@@ -4654,7 +4722,7 @@ _BUSCAN = ("Grep", "Glob", "WebSearch", "ToolSearch")
 # sobre los 12 transcripts mas recientes de esta maquina, 2.788 llamadas a Bash y cero
 # a Grep. Mirar solo el nombre de la herramienta dejaria el barrido invisible.
 _BUSCAN_SH = ("grep", "egrep", "fgrep", "rg", "ag", "ack", "find", "fd", "locate")
-_CODIGO = re.compile(r"^Exit code (\d+)\s*\n?")
+_CODIGO = re.compile(r"^Exit code (\d{1,9})(?!\d)\s*\n?")
 # Lo que deja un comando que no devolvio nada. El primero esta medido en los
 # transcripts de esta maquina; los otros dos son los de Grep/Glob y NO se han podido
 # verificar aqui (cero llamadas a esas dos herramientas en los 120 ultimos
@@ -4928,9 +4996,8 @@ def _det_codex(r):
         pass
     eventos = []
     for raw in ultimas_lineas(path, 400):
-        try:
-            j = json.loads(raw)
-        except Exception:
+        j = lee_linea(raw, path)
+        if j is None:
             continue
         if j.get("type") != "response_item":
             continue
@@ -5130,9 +5197,8 @@ def detalles(r):
         # fila —la del cursor— y el coste medido no llega al milisegundo.
         crudos = []
         for raw in ultimas_lineas(t, 100):
-            try:
-                j = json.loads(raw)
-            except Exception:
+            j = lee_linea(raw, t)
+            if j is None:
                 continue
             crudos.append(j)
             for k in ("aiTitle", "lastPrompt", "gitBranch", "cwd"):
@@ -7166,11 +7232,8 @@ def sesiones_codex(limite=40):
     vistos = {}
     try:
         for linea in _tail(CODEX_INDEX, 512 * 1024).decode("utf-8", "replace").splitlines():
-            try:
-                j = json.loads(linea)
-            except Exception:
-                continue
-            if j.get("id"):
+            j = lee_linea(linea, CODEX_INDEX)
+            if j and j.get("id"):
                 vistos[j["id"]] = j
     except Exception:
         return []
@@ -7215,8 +7278,8 @@ def _cwd_codex(ids):
     for sid, f in suyos.items():
         try:
             with f.open("r", errors="replace") as fh:
-                cab = json.loads(fh.readline())
-        except Exception:
+                cab = lee_linea(fh.readline(), f) or {}
+        except OSError:
             continue
         pay = cab.get("payload") or {}
         cwd = pay.get("cwd") or ""
@@ -7756,6 +7819,8 @@ def _T():
         "`{p}` to manage them": "`{p}` para gestionarlas",
         "all": "todas",
         "and {n} more": "y {n} más",
+        "{n} history file(s) with something sereno does not understand, skipped:":
+            "{n} fichero(s) del historial con algo que sereno no entiende, y se lo ha saltado:",
         "arrows": "flechas",
         "click selects, double click opens": "click selecciona, doble click abre",
         "underlined values copy when you click them":
@@ -7954,9 +8019,8 @@ def _cwd_de_cabecera(path, tope=40):
             for i, linea in enumerate(f):
                 if i > tope:
                     break
-                try:
-                    j = json.loads(linea)
-                except Exception:
+                j = lee_linea(linea, path)
+                if j is None:
                     continue
                 cwd = j.get("cwd") or (j.get("meta") or {}).get("cwd")
                 if cwd:
@@ -8015,7 +8079,7 @@ def peso_historial(tope=20):
             if sin_sitio:
                 n_sin_sitio += 1
                 bytes_sin_sitio += tam
-            clave = pathlib.Path(cwd).name if cwd else _proyecto_de_dir(d.name).name
+            clave = pathlib.Path(cwd or _proyecto_de_dir(d.name)).name or d.name
             e = por_proyecto.setdefault(clave, {"proyecto": clave, "ficheros": 0,
                                                 "bytes": 0, "bytes_sin_sitio": 0})
             e["ficheros"] += 1
@@ -9403,4 +9467,6 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    salida = main()
+    dice_raros()
+    sys.exit(salida)
