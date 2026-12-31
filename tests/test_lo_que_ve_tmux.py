@@ -85,6 +85,18 @@ def main():
     if [f[5] for f in filas] != ["$0", "$1", "$2"]:
         fallos.append("se pierde el identificador de la sesion, que es por el que se cierra")
 
+    # Un titulo lo escribe el modelo: se ensena sin lo que le de ordenes a la terminal. Y no puede
+    # partir la linea, que con un U+0085 dentro la sesion entera desaparecia de la lista.
+    con(sys.executable, stdout="uno\t1756600000\t1\ta\x9b35mb\u202e\x85c\t4321\t$0\n")
+    if [f[3] for f in ns["tmux_list"]()] != ["abc"]:
+        fallos.append("el titulo de un panel llega como lo escribio el modelo: %r" % (ns["tmux_list"](),))
+    # Y si solo queda su nombre, tambien.
+    con(sys.executable, stdout="uno\u202e\t1756600000\t1\t\t4321\t$0\n")
+    ns["meta_by_tmux"], ns["codex_vivos"] = lambda vivas=None: {}, lambda rows: []
+    if [(r["title"], r["title_full"], r["name"]) for r in ns["live_sessions"](con_disco=False)] != [
+            ("uno", "uno", "uno\u202e")]:
+        fallos.append("el nombre de una sesion de tmux llega sin limpiar")
+
     # ── la guarda: sin binario no se pregunta ────────────────────────────────
     sub = con(str(RAIZ / "no-existe-este-binario"), stdout=SALIDA)
     if ns["tmux_list"]() != []:

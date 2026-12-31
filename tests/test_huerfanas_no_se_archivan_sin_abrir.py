@@ -125,6 +125,54 @@ def main():
     elif "opus" in abiertas[0][1][0] or not abiertas[1][1][0].endswith("--model opus --fork-session"):
         fallos.append(f"el modelo elegido no gana al que traia la sesion: {abiertas}")
 
+    # `--yes` con otra sesion abierta fuera de tmux: esa no se toca y la huerfana se reanuda.
+    # Con todas las de tmux ya en su pestana, no hay nada que hacer y no es un error.
+    externa = {"name": "gggg7777", "attached": False, "working": False, "meta": {"id": "gggg7777"}}
+    en_tmux = {"name": "cc-x", "attached": True, "working": False, "meta": {"id": "x"}}
+    ns["registro_cc"] = lambda ahora=None: ({} if ns["_CACHE_CC"]       # leido hace un rato
+                                            else {"gggg7777": {"pid": 1, "estado": "idle"}})
+    ns["orphans"], ns["print_live"] = lambda: [una], lambda *a, **k: None
+    ns["reparte_claude"] = lambda filas, foto=None: (filas, [], [])
+    for filas, quiere in (([externa], (0, 1)), ([externa, en_tmux], (0, 0))):
+        ns["live_sessions"], hasta = lambda *a, filas=filas, **k: list(filas), len(abiertas)
+        ns["_CACHE_CC"].update(t=0, v={})
+        sys.argv = ["sereno", "--yes"]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                hecho = ns["main"](), len(abiertas) - hasta
+        finally:
+            sys.argv = argv
+        if hecho != quiere or any("gggg7777" in o for _c, os_ in abiertas[hasta:] for o in os_):
+            fallos.append(f"--yes con {[f['name'] for f in filas]}: {hecho} y no {quiere}")
+
+    # Sin huerfanas, con historial y en una terminal: no hay nada que reabrir, y `--yes` no pregunta.
+    ns["orphans"], ns["sesiones_de_disco"] = lambda: [], lambda *a, **k: [externa]
+    ns["live_sessions"] = lambda *a, **k: [externa]
+    ns["pick_ui"] = lambda *a, **k: fallos.append("--yes abre el selector y espera una tecla")
+    for orden, dice in ((["--yes"], False), (["--hook", "--yes"], True)):
+        sys.argv, salida = ["sereno", *orden], io.StringIO()
+        sys.stdin = type("Tty", (), {"isatty": lambda self: True})()
+        ns["_CACHE_CC"].clear()
+        try:
+            with contextlib.redirect_stdout(salida):
+                ns["main"]()
+        finally:
+            sys.argv, sys.stdin = argv, entrada
+        if bool(salida.getvalue().strip()) != dice:
+            fallos.append(f"{orden} escribe {salida.getvalue()!r}")
+
+    # Reabierta a mano, sin pasar por el lanzador, deja de ofrecerse: lo dice el CLI, y se le
+    # pregunta en el momento en vez de fiarse de lo leido hace un rato.
+    ns = carga(True)
+    ns["LIVE"], ns["DEMO"] = pathlib.Path(tempfile.mkdtemp()), False
+    for sid in ("aaaa1111", "bbbb2222"):
+        huerfana(ns["LIVE"], sid)
+    ns["_CACHE_CC"].update(t=0, v={})
+    ns["registro_cc"] = lambda ahora=None: ({} if ns["_CACHE_CC"]
+                                            else {"aaaa1111": {"pid": 1, "estado": "idle"}})
+    if [e["id"] for e in ns["orphans"]()] != ["bbbb2222"]:
+        fallos.append(f"se ofrece reanudar una que ya esta abierta: {ns['orphans']()}")
+
     # Y la decision sigue estando en UN solo sitio. Cuando estaba escrita dos veces —una
     # en el selector y otra en la linea de comandos— arreglarla en una copia dejaba la
     # otra invertida, que es exactamente como se colo el fallo que esta release arregla.

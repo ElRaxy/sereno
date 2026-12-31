@@ -27,6 +27,7 @@ def main():
         fallos += prueba(filas, cols)
     fallos += prueba_filtro_vacio()
     fallos += prueba_ayuda_simbolos()
+    fallos += prueba_no_borra_la_terminal()
     for f in fallos:
         print("FALLO:", f)
     print(f"ok: el TUI arranca, pinta y sale en {len(TAMANOS)} tamanos, un filtro que no "
@@ -35,8 +36,10 @@ def main():
     return 1 if fallos else 0
 
 
-def _pinta(entorno, filas, cols, teclas, segundos=6.0):
-    """Arranca el TUI, teclea `teclas` a los 2.5 s y `q` al final; devuelve lo pintado."""
+def _pinta(entorno, filas, cols, teclas, segundos=6.0, crudo=False):
+    """Arranca el TUI, teclea `teclas` a los 2.5 s y `q` al final; devuelve lo pintado.
+
+    Con `crudo`, los bytes tal como le llegan a la terminal."""
     pid, fd = pty.fork()
     if pid == 0:
         os.execve(sys.executable, [sys.executable, str(RAIZ / "sereno")], entorno)
@@ -73,6 +76,8 @@ def _pinta(entorno, filas, cols, teclas, segundos=6.0):
     else:
         os.kill(pid, signal.SIGKILL)
         os.waitpid(pid, 0)
+    if crudo:
+        return salida
     t = salida.decode("utf-8", "replace")
     t = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", t)     # CSI (color, posicion)
     # `\x1b(B` (elegir juego de caracteres) se cuela ENTRE "0" y " open" y parte la
@@ -102,6 +107,27 @@ def prueba_filtro_vacio():
                       "'(nothing matches)' se sigue contando como una sesion")
     if not fallos:
         print("ok [filtro vacio]: cuenta cero y no finge una sesion")
+    return fallos
+
+
+def prueba_no_borra_la_terminal():
+    """Abrir el selector no toca lo que ya habia en la terminal. Borraba la pantalla y el
+    historial (`ESC[3J`) antes de entrar en curses: de doscientas lineas no quedaba ninguna.
+    Dentro de la pantalla alternativa curses si borra, y ahi da igual: al salir se tira."""
+    entorno = dict(os.environ, SERENO_DEMO="1", SERENO_LANG="en",
+                   TERM="xterm-256color", SERENO_DEBUG="1",
+                   SERENO_TMUX_SOCK="no-existe", LINES="20", COLUMNS="100")
+    bytes_ = _pinta(entorno, 20, 100, [], crudo=True)
+    antes, alternativa, _dentro = bytes_.partition(b"\x1b[?1049h")
+    fallos = []
+    if not alternativa:
+        fallos.append("el selector no entra en la pantalla alternativa: pinta encima de lo tuyo")
+    if b"\x1b[3J" in bytes_:
+        fallos.append("al abrirse borra el historial de la terminal (ESC[3J)")
+    if re.search(rb"\x1b\[[012]?J|\x1bc", antes):
+        fallos.append("borra la pantalla antes de pasar a la alternativa")
+    if not fallos:
+        print("ok [terminal]: lo que habia antes de abrirlo sigue ahi")
     return fallos
 
 

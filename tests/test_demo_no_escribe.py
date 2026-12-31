@@ -101,9 +101,9 @@ def main():
         sys.stdin = type("Tty", (), {"isatty": lambda s: True})()
         sys.argv = ["sereno", "--demo"]
 
-        def pulsa(teclas):
+        def pulsa(teclas, columnas=160):
             cajon, fuera = [], io.StringIO()
-            sys.modules["curses"] = espia(real, 40, 160, teclas + [ord("q")], cajon,
+            sys.modules["curses"] = espia(real, 40, columnas, teclas + [ord("q")], cajon,
                                           ns["ancho"])
             try:
                 with contextlib.redirect_stdout(fuera), contextlib.redirect_stderr(fuera):
@@ -122,6 +122,23 @@ def main():
             if Procesos.lanzados:
                 fallos.append("la demo lanza programas con %s: %r" % (caso, Procesos.lanzados))
                 Procesos.lanzados.clear()
+
+        # ENTER no tiene nada que abrir, y lo dice sin echarte. Sin Warp, que es lo normal, el
+        # selector se cerraba callado: es la primera tecla que pulsa quien prueba la demo.
+        for warp in (False, True):
+            ns["hay_warp"] = lambda warp=warp: warp
+            for columnas in (160, 40):
+                for teclas in ([ENTER], [TAB, ENTER]):
+                    cajon, dice = pulsa(teclas, columnas)
+                    donde = "%r, %s Warp y %d columnas" % (teclas, "con" if warp else "sin", columnas)
+                    if not cajon or cajon[0].teclas:
+                        fallos.append("en la demo, ENTER cierra el selector: " + donde)
+                        continue
+                    celdas = cajon[0].celdas
+                    pinta = "\n".join("".join(celdas.get((y, x), " ") for x in range(columnas))
+                                      for y in range(40))
+                    if "Nothing opens in the demo." not in pinta:
+                        fallos.append("en la demo, ENTER no dice que no se abre nada: " + donde)
 
         # Y si la interfaz se rompe, la traza se ve pero no se guarda.
         ns["live_sessions"] = ns["sesiones_demo"]

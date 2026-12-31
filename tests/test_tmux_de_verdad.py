@@ -76,7 +76,8 @@ h = {"plataforma": sys.platform,
      "hay_tmux_alrededor": bool(ns["hay_tmux_alrededor"]()),
      "lanzadores": ns["lanzadores_disponibles"](),
      "lanzador_elegido": ns["lanzador_disponible"]()}
-pestanas = [("sesion-%%d" %% i,
+# La ultima lleva en el titulo un formato de tmux: tiene que salir escrito, no resuelto.
+pestanas = [("sesion-%%d" %% i + ("#{session_name}" if i == 2 else ""),
              "sh -c 'pwd > %%s/m%%d.txt; sleep 30'" %% (MARCAS, i), DIRS[i])
             for i in range(3)]
 antes = len([x for x in subprocess.run(["tmux","list-windows","-F","#{window_name}"],
@@ -223,7 +224,7 @@ def main():
         fallos.append(f"dice haber abierto {h['devuelve']} de 3")
     if h["ventanas_nuevas"] != 3:
         fallos.append(f"{h['ventanas_nuevas']} ventanas nuevas de 3")
-    if h["nombres_pedidos_presentes"] != ["sesion-0", "sesion-1", "sesion-2"]:
+    if h["nombres_pedidos_presentes"] != ["sesion-0", "sesion-1", "sesion-2#{session_name}"]:
         fallos.append(f"los nombres son {h['nombres_pedidos_presentes']}")
     for k, pedido in h["cwd_pedido"].items():
         visto = h["cwd_observado"].get(k)
@@ -231,7 +232,7 @@ def main():
             fallos.append(f"{k}: la orden no llego a ejecutarse")
         elif visto != pedido:
             fallos.append(f"{k}: se ejecuto en {visto} y se pidio {pedido}")
-    for nom, pedido in zip(("sesion-0","sesion-1","sesion-2"),
+    for nom, pedido in zip(("sesion-0","sesion-1","sesion-2#{session_name}"),
                            (h["cwd_pedido"]["m0"], h["cwd_pedido"]["m1"],
                             h["cwd_pedido"]["m2"])):
         visto = h.get("cwd_de_la_ventana", {}).get(nom)

@@ -79,8 +79,46 @@ def pinta(teclas, tope=10):
     return lineas, len(p.teclas)
 
 
-def main():
+def filtro_admite_todas_las_letras():
+    """Lo que se teclea detras de `/` es texto, tambien la `n`, la `?`, las tildes y la enie.
+
+    `n` y `?` se atendian antes que el filtro: "coupon" se quedaba en "coupo" y abria otra
+    pantalla encima, y de "pagina" con tilde no entraba la `a`. En la demo hay una fila que
+    dice "Refactor payment webhooks": filtrar por ella tiene que dejar esa y ninguna mas.
+    """
     fallos = []
+    for texto in ("abcdefghijklmnopqrstuvwxyz ?123", "NOPQ", "página española", "¿n?"):
+        teclas = list(texto.encode("utf-8"))
+        lineas, _sin = pinta([SLASH] + teclas + [ENTER, Q])
+        if ("filtro: " + texto) not in lineas[0] + lineas[1]:
+            fallos.append("se teclea %r detras de `/` y la cabecera dice %r"
+                          % (texto, (lineas[0] + lineas[1]).strip()[:90]))
+    lineas, _sin = pinta([SLASH] + list("páyment".encode("utf-8")) + [ENTER, Q])
+    lista = [l.split("\u2502")[0] for l in lineas]           # sin el panel, que nombra a la que choca
+    if not any("Refactor payment" in l for l in lista) or any("Fix flaky" in l for l in lista):
+        fallos.append("filtrar por una palabra con `n` y con tilde no deja solo la suya")
+    # Un byte suelto, de una terminal que no habla UTF-8, no se come la letra de detras.
+    lineas, _sin = pinta([SLASH, 0xE1, ord("n"), ord("o"), ENTER, Q])
+    if "filtro: no" not in lineas[0] + lineas[1]:
+        fallos.append("un byte que no es UTF-8 se come lo que se teclea despues")
+    # Y fuera del filtro siguen siendo teclas.
+    for tecla, quien in (("n", "_pinta_now"), ("?", "_pinta_ayuda")):
+        veces, suya = [], ns[quien]
+        ns[quien] = lambda *a, **k: veces.append(1)
+        try:
+            pinta([ord(tecla), Q])
+            fuera = len(veces)
+            pinta([SLASH, ord(tecla), ENTER, Q])
+        finally:
+            ns[quien] = suya
+        if fuera != 1 or len(veces) != 1:
+            fallos.append("`%s` abre su pantalla %d veces fuera del filtro y %d dentro, y son "
+                          "una y ninguna" % (tecla, fuera, len(veces) - fuera))
+    return fallos
+
+
+def main():
+    fallos = filtro_admite_todas_las_letras()
 
     # ── control positivo: en una lista normal, ESPACIO SI marca ───────────────
     # Sin esto, todo lo de abajo pasaria igual si el ESPACIO no marcara nunca nada.

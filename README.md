@@ -398,12 +398,6 @@ much of your plan you have spent and writes `~/.sereno/cuota.json`, which `seren
 like any other file. It is a separate program on purpose: `sereno` makes no network calls and
 that one does. You never have to run it; without it there is simply no quota cell.
 
-> **This page describes `main`.** Homebrew and Releases give you 1.43.0, which does not have what
-> the [changelog](CHANGELOG.md) lists under *Unreleased*: `--restore`, the live Codex rows, and the
-> fixes to `--stop`, `--find` and the handover. In 1.43.0 `--stop my` also closes `my-branch`, and
-> the handover box does not say that Codex and Claude start without asking for permission. The
-> one-liner and *With git* give you `main`.
-
 **With Homebrew**
 
 ```bash
@@ -579,8 +573,7 @@ sereno --json | jq -r '.sessions[] | .session_id'   # to hand to `claude --resum
 **With no live session, `--json` returns the Claude Code history instead**, or the orphans
 in the registry if there is no history. `select(.source == "claude")` drops the history, not the
 orphans. The other CLIs that `TAB` shows are not in
-`--json`, with or without `--all`. Outside tmux, a session that finished its turn over 90 seconds
-ago is not in it either; there, `--all` does add it.
+`--json`, with or without `--all`.
 
 **`schema` tells you whether your script still works.** The envelope carries `sereno` (the
 program version) and `schema` (the contract version). They move for different reasons: `sereno`
@@ -1047,8 +1040,6 @@ To stop sessions but leave them **resumable** instead of archiving them, use `--
 
 ### Restore after a crash
 
-*Only in `main` for now: 1.43.0 does not have it.*
-
 `sereno --restore` (alias `--restaurar`) reads a snapshot written by an **external tool**
 before a restart or power cut. Sereno does not create these snapshots and never restores
 sessions automatically. It prints the plan and asks `[y/N]` on a terminal; without a terminal
@@ -1213,8 +1204,10 @@ session in a **new window** instead of taking over the one you're reading.
 
 Both optional. Without them you lose the memory column — which then takes no space at all, rather
 than sitting there empty — and closing sessions, and `ENTER` execs into the session in the current
-terminal. You also lose sight of the idle ones: outside tmux, a session that finished its turn more
-than 90 seconds ago counts as history even if its window is still open. Press `TAB` to see it.
+terminal, unless it's still open in another one: then it tells you which, because a second copy of
+the same session loses messages. The idle ones stay in the list for as long as their window is open: Claude Code notes its
+live processes in `~/.claude/sessions` and sereno reads that. A Claude Code too old to write it
+leaves only the transcript, and then a session quiet for 90 seconds is behind `TAB`.
 
 **Several at once** — `r` and `c` — goes through one of these. `r` asks which, when more than
 one is around; with a single one there is nothing to choose and no box appears — unless
@@ -1389,9 +1382,8 @@ Check `ls ~/.claude/projects` — that's the only thing it needs. If the folder 
 haven't run Claude Code on this machine (or `$HOME` isn't what you think, which happens under
 `sudo`).
 
-If it lists sessions but the ones you expected are missing, press `TAB`: outside tmux, a session
-that finished its turn and hasn't moved in 90 seconds counts as history, not live, and history is
-only loaded then.
+If it lists sessions but the ones you expected are missing, press `TAB`: a session whose window you
+closed counts as history, not live, and history is only loaded then.
 
 </details>
 
@@ -1539,7 +1531,7 @@ python3 tests/todos.py
 ```
 
 That is the same entry point CI uses, so there is no hand-written list to fall out of sync: it
-collects the whole folder, prints a line per file and ends with the count. There are eighty-eight tests
+collects the whole folder, prints a line per file and ends with the count. There are ninety tests
 today, and CI runs every one of them on macOS and Ubuntu across Python 3.8, 3.12 and 3.13. Most
 guard against something that fails **silently**, which is why they exist at all:
 
@@ -1588,7 +1580,7 @@ House rules:
 - **A test you haven't seen fail doesn't count.** Break the code on purpose, watch it go red,
   then fix it. Half the tests here were written that way after the first version passed
   something it shouldn't have. Since 1.33.0 that ritual is a test of its own:
-  `tests/test_mutantes.py` breaks one hundred and ninety-nine real guards, one at a time, on a copy of the
+  `tests/test_mutantes.py` breaks two hundred and thirty-one real guards, one at a time, on a copy of the
   tree, and
   fails if any of them survives — or if an anchor no longer exists, which means the catalogue
   went stale and the entry has to be rewritten rather than quietly skipped.

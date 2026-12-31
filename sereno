@@ -186,6 +186,119 @@ def read_entry(path):
     return data
 
 
+# ─────────────── el texto de otro no le da ordenes a tu terminal ───────────────
+# Un titulo lo escribe el modelo, y puede ser lo que habia en una pagina o en un fichero que
+# leyo. Impreso tal cual, `ESC[2J` borra la pantalla, `ESC]0;` le cambia el nombre a la ventana y
+# un U+202E da la vuelta a lo que sigue. Van fuera las secuencias enteras, para que no quede el
+# `[31m` suelto, y detras lo que ande solo. El salto de linea y el tabulador se quedan.
+_SUELTA = "[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
+_ORDENES = re.compile("(?:\x1b\\[|\x9b)[0-?]*[ -/]*[@-~]"
+                      "|(?:\x1b\\]|\x9d)[^\x07\x1b\x9c\\n]*(?:\x07|\x1b\\\\|\x9c)?"
+                      "|" + _SUELTA)
+_HAY_ORDEN = re.compile(_SUELTA)
+
+
+def limpio(t):
+    """`t` sin nada que le de ordenes a la terminal."""
+    # Casi nada trae ninguna, y mirarlo antes cuesta seis veces menos que sustituir.
+    return _ORDENES.sub("", t) if _HAY_ORDEN.search(t) else t
+
+
+def en_una_linea(t):
+    """Lo mismo y sin saltos: uno en un titulo pinta debajo una fila que no existe."""
+    return " ".join(limpio(t).split())
+
+
+def nombre_carpeta(ruta):
+    """El nombre de una carpeta, para ensenarlo. Para entrar en ella vale la ruta, sin tocar."""
+    return en_una_linea(pathlib.Path(ruta or "").name)
+
+
+# ─────────────── una linea del historial, con los tipos que toca ───────────────
+# El historial lo escribe otro programa, y un fichero se estropea. Los tipos se miran aqui, una
+# vez, y no en cada sitio que los usa: un `cwd` con un numero dentro cerraba el selector y todas
+# las listas, con las demas sesiones detras.
+_TIPOS_LINEA = dict(
+    {k: str for k in ("type", "subtype", "cwd", "gitBranch", "aiTitle", "customTitle",
+                      "lastPrompt", "timestamp", "id", "tool_use_id", "name", "text", "model",
+                      "stop_reason", "role", "thread_name", "updated_at", "branch")},
+    **{k: int for k in ("input_tokens", "output_tokens", "cache_read_input_tokens",
+                        "cache_creation_input_tokens", "ephemeral_5m_input_tokens",
+                        "ephemeral_1h_input_tokens", "preTokens")},
+    totalCostUSD=(int, float),
+    **{k: dict for k in ("message", "usage", "cache_creation", "compactMetadata",
+                         "modelUsage", "meta", "payload", "git")})
+# Mas tokens o mas dolares que esto no los hay: es un fichero estropeado. Y uno de cuatrocientas
+# cifras, o un infinito, revienta al echar la cuenta.
+_TOPE_CIFRA = 10 ** 12
+# Lo que se ensena de ahi, y si va en una linea o en las que traiga (con `content`).
+_EN_UNA_LINEA = ("aiTitle", "customTitle", "gitBranch", "thread_name", "branch", "name", "model")
+_EN_VARIAS = ("lastPrompt", "text")
+# Los ficheros que traian algo raro en esta ejecucion. Los dice `dice_raros()` al acabar.
+RAROS = set()
+
+
+def lee_linea(raw, de=None):
+    """Una linea del historial `de`, en un diccionario, o None si no lo es.
+
+    Lo que no trae su tipo se quita, el resto se queda, y el fichero va a `RAROS`. La que no se
+    puede leer no cuenta como rara: la ultima esta a medio escribir en cualquier sesion abierta.
+    """
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", "replace")
+    try:
+        j = json.loads(raw)
+        if "\\ud" in raw or "\\uD" in raw:
+            # Medio emoji: el CLI recorta el texto y lo parte. Ni se imprime ni lo pinta curses.
+            j = json.loads(json.dumps(j, ensure_ascii=False).encode("utf-8", "replace"))
+    except Exception:
+        return None
+    # Un control no va suelto en un JSON: va como `\\u001b`. Asi que en una linea de ASCII sin
+    # ningun `\\u` no hay nada que limpiar, y no se recorre el texto entero para saberlo.
+    limpiar = not raw.isascii() or "\\u" in raw or "\x7f" in raw
+    raro = not isinstance(j, dict)
+    por_mirar = [] if raro else [j]
+    while por_mirar:
+        d = por_mirar.pop()
+        for k, v in list(d.items()):
+            if k == "content":
+                if isinstance(v, list):
+                    por_mirar += [b for b in v if isinstance(b, dict)]
+                elif limpiar and isinstance(v, str):
+                    d[k] = limpio(v)
+                continue
+            tipo = _TIPOS_LINEA.get(k)
+            if tipo is None:
+                continue
+            if (not isinstance(v, tipo)
+                    or isinstance(v, (int, float)) and not 0 <= v <= _TOPE_CIFRA
+                    or k == "cwd" and "\0" in v):        # ninguna carpeta lo lleva
+                raro = raro or v is not None         # un `null` es que no hay, y es normal
+                del d[k]
+            elif tipo is dict:
+                por_mirar.append(v)
+            elif k in _EN_UNA_LINEA:
+                d[k] = en_una_linea(v)
+            elif limpiar and k in _EN_VARIAS:
+                d[k] = limpio(v)
+    if raro and de is not None:
+        RAROS.add(str(de))
+    return j if isinstance(j, dict) else None
+
+
+def dice_raros(tope=3):
+    """Que ficheros traian algo que no se entiende: por stderr y al acabar, que la lista es lo
+    primero. Al abrir una terminal, no: ahi va una linea y no es esta."""
+    if not RAROS or "--hook" in sys.argv:
+        return
+    print("\n" + _("{n} history file(s) with something sereno does not understand, skipped:",
+                   n=len(RAROS)), file=sys.stderr)
+    for p in sorted(RAROS)[:tope]:
+        print("  " + en_una_linea(p), file=sys.stderr)
+    if len(RAROS) > tope:
+        print("  " + _("and {n} more", n=len(RAROS) - tope), file=sys.stderr)
+
+
 def alive(pid):
     """Vivo = el PID existe Y su linea de comando menciona claude (evita reuso de PID)."""
     if not pid or not str(pid).isdigit() or int(pid) <= 1:
@@ -266,6 +379,10 @@ def lee_registro_cc(carpeta=None):
         except (OSError, ValueError):
             continue
         if h:
+            # Un corte deja el fichero del proceso muerto, y al reanudar hay dos con la misma
+            # sesion. Se encadenan: cual vale lo decide `registro_cc`, que sabe cual vive.
+            if h["sesion"] in fuera:
+                h["previo"] = fuera[h["sesion"]]
             fuera[h["sesion"]] = h
     return fuera
 
@@ -307,9 +424,15 @@ def registro_cc(ahora=None):
     t = time.time() if ahora is None else ahora
     if _CACHE_CC and t - _CACHE_CC.get("t", 0) < TTL_CC:
         return _CACHE_CC["v"]
-    crudo = lee_registro_cc()
-    vivos = pids_vivos([h["pid"] for h in crudo.values()])
-    v = {s: h for s, h in crudo.items() if h["pid"] in vivos}
+    todos = {}
+    for s, h in lee_registro_cc().items():
+        todos[s] = [h]
+        while h.get("previo"):
+            h = h["previo"]
+            todos[s].append(h)
+    vivos = pids_vivos([h["pid"] for hs in todos.values() for h in hs])
+    v = {s: next(h for h in hs if h["pid"] in vivos) for s, hs in todos.items()
+         if any(h["pid"] in vivos for h in hs)}
     _CACHE_CC.clear()
     _CACHE_CC.update(t=t, v=v)
     return v
@@ -459,12 +582,12 @@ def tmux_list():
     if r.returncode != 0:
         return []                      # sin servidor = sin sesiones, no es error
     out, vistas = [], set()
-    for line in r.stdout.splitlines():
+    for line in r.stdout.split("\n"):    # y no `splitlines()`, que parte tambien por un U+0085
         parts = line.split("\t")
         if len(parts) != 6 or parts[0] in vistas:
             continue
         vistas.add(parts[0])
-        titulo = parts[3].lstrip("\u2733\u2734\u2735* ").strip()
+        titulo = en_una_linea(parts[3]).lstrip("\u2733\u2734\u2735* ").strip()
         # Un panel que aun no ha emitido titulo propio se queda con el hostname:
         # El hostname por defecto de un portatil no identifica ninguna sesion, asi
         # que cuenta como titulo generico.
@@ -707,7 +830,7 @@ def raiz_repo(d):
         return _RAICES[d]
     p, raiz = pathlib.Path(d), ""
     for _nivel in range(20):
-        if (p / ".git").exists():
+        if os.path.exists(p / ".git"):       # el de `pathlib` lanza sin permiso: visto en la 3.9
             raiz = str(p)
             break
         if p.parent == p:
@@ -1012,10 +1135,10 @@ def pulso(e, secs=90, fino=True):
     pendientes, ultimo_tool, extra, toca = set(), False, {}, []
     cerrado = None
     crudos = []
-    for raw in ultimas_lineas(t, 80):
-        try:
-            j = json.loads(raw)
-        except Exception:
+    cola = ultimas_lineas(t, 80)
+    for raw in cola:
+        j = lee_linea(raw, t)
+        if j is None:
             continue
         crudos.append(j)
         for k in ("cwd", "gitBranch", "lastPrompt", "aiTitle"):
@@ -1101,6 +1224,8 @@ def pulso(e, secs=90, fino=True):
             # decirle algo— y sin esta rama figuraba como "escribiendo" durante los 90
             # segundos siguientes, que es justo cuando la miras.
             cerrado = _interrumpida(j, bloques)
+    if cola and not crudos:
+        RAROS.add(str(t))         # ni una linea que se deje leer: no es la que esta a medias
     if toca:
         # Se resuelve al final porque el `cwd` sale de esta misma pasada y las primeras
         # lineas pueden llegar antes que el.
@@ -1151,9 +1276,8 @@ def ai_title(e):
     if not t:
         return ""
     for raw in reversed(ultimas_lineas(t, 40)):
-        try:
-            j = json.loads(raw)
-        except Exception:
+        j = lee_linea(raw, t)
+        if j is None:
             continue
         if j.get("aiTitle"):
             return j["aiTitle"]
@@ -1171,9 +1295,10 @@ def custom_title(e):
     t = (e or {}).get("_transcript")
     if not t:
         return ""
+    p = t.parent / t.stem / "custom-title.json"
     try:
-        j = json.loads((t.parent / t.stem / "custom-title.json").read_text("utf-8"))
-    except Exception:
+        j = lee_linea(p.read_bytes(), p) or {}
+    except OSError:
         return ""
     return (j.get("customTitle") or "").strip()
 
@@ -1370,7 +1495,8 @@ def linea_codex(hijo, cols):
     return recorta("    " + GLIFO_CLI["codex"] + " " + _clean(" · ".join(partes)), cols)
 
 
-def live_sessions(con_ram=False, con_disco=True, fino=None, solo_activas=True):
+def live_sessions(con_ram=False, con_disco=True, fino=None, solo_activas=True,
+                  fino_disco=None):
     """`con_ram` cuesta un `ps -eo` de toda la maquina: 220 ms medidos con 9 sesiones.
 
     El hook que corre al abrir terminal solo dice cuantas hay, asi que ahi no se
@@ -1410,12 +1536,13 @@ def live_sessions(con_ram=False, con_disco=True, fino=None, solo_activas=True):
             "name": name, "created": created, "attached": attached,
             "meta": e, "pid": pid, "_tmux": sid,
             "mem_mb": mem.get(pid),
-            "title": (propio[:33] + "\u2026") if len(propio) > 34 else (propio or (label(e) if e else name)),
-            "title_full": propio or (label(e, 200) if e else name),
+            "title": (propio[:33] + "\u2026") if len(propio) > 34
+                     else (propio or (label(e) if e else en_una_linea(name))),
+            "title_full": propio or (label(e, 200) if e else en_una_linea(name)),
             "_dicho": not propio and bool(frase_de_titulo(e)),
             "idle": idle_secs(e),
             "pulso": pu,
-            "proyecto": pathlib.Path(pu.get("cwd") or e.get("cwd") or "").name,
+            "proyecto": nombre_carpeta(pu.get("cwd") or e.get("cwd")),
             "rama": pu.get("gitBranch", ""),
             "working": None if pu["escribe"] is None
                        else bool((pu["escribe"] and not pu.get("cerrado"))
@@ -1437,16 +1564,17 @@ def live_sessions(con_ram=False, con_disco=True, fino=None, solo_activas=True):
         # que existe para ver. Lo caza `tests/test_watch_flanco.py`.
         # Lo recien cerrado se excluye igual que lo que tmux ya ensena: si no, cerrar
         # una sesion la devuelve a la lista desde el disco y encima marcada como viva.
-        # Las que el CLI dice que estan trabajando o esperandote se libran del filtro por
-        # `mtime`: son justo las que el filtro tira, porque una sesion dentro de un `Bash`
-        # largo lleva minutos sin tocar su transcript. Es la parte de DESCUBRIR del
-        # registro, no solo la de puntuar: sin esto la fila no llega a existir y da igual
-        # lo bien que supieramos su estado.
-        trabajando = {sid for sid, h in registro_cc().items()
-                      if h["estado"] in ("busy", "waiting")}
+        # Las que tienen su proceso abierto se libran del filtro por `mtime`, digan lo que
+        # digan: una dentro de un `Bash` largo lleva minutos sin tocar su transcript, y una
+        # que ACABO hace diez minutos y te espera, tambien. Antes solo se salvaban `busy` y
+        # `waiting`, y la que acaba queda en `idle`: sin tmux desaparecia a los 90 segundos,
+        # que es la pregunta por la que existe este programa. Es la parte de DESCUBRIR del
+        # registro, no solo la de puntuar: sin esto la fila no llega a existir. Lo caza
+        # `tests/test_abiertas_sin_tmux.py`.
         rows += sesiones_de_disco(vistos=ids | cerradas_recientes(),
-                                  solo_activas=solo_activas, fino=fino,
-                                  protegidos=trabajando)
+                                  solo_activas=solo_activas,
+                                  fino=fino if fino_disco is None else fino_disco,
+                                  protegidos=set(registro_cc()))
     # El orden por defecto lo compone `ordena()`, que es pura y tiene test propio.
     # Antes iba aqui a pelo y ponia la sesion MAS parada la primera: justo debajo del
     # cursor, que es lo que abre ENTER.
@@ -1505,8 +1633,8 @@ def hay_sitio(ruta):
         # ausencia que la guarda decia evitar. Medido: un directorio que existe, con el
         # padre a 000, daba `hay_sitio` False y hundia la fila.
         existe = stat.S_ISDIR(os.stat(ruta).st_mode)
-    except (FileNotFoundError, NotADirectoryError):
-        existe = False                    # esto SI es una ausencia, y es el caso normal
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        existe = False                    # esto SI es una ausencia; ValueError, un nulo en la ruta
     except OSError:
         existe = True                     # cualquier otro error al mirar no lo es
     if len(_CACHE_SITIO) > 400:
@@ -1626,8 +1754,9 @@ def sesiones_de_disco(vistos=(), solo_activas=False, limite=40, fino=True,
     sesion viva que tmux no vea?" cuesta entonces un `stat` por fichero y no una
     lectura. Sin ese filtro, 1.248 transcript son 3,8 GB de cola por barrer.
 
-    `protegidos` son los `sessionId` que el registro del propio CLI da por vivos y
-    ocupados: se salvan del filtro por mtime aunque lleven diez minutos sin escribir.
+    `protegidos` son los `sessionId` que tienen su proceso abierto segun el registro del
+    propio CLI: se salvan del filtro por mtime aunque lleven diez minutos sin escribir, y
+    salen como vivas y no como historial.
     """
     if not PROJECTS.is_dir():
         return []
@@ -1647,12 +1776,20 @@ def sesiones_de_disco(vistos=(), solo_activas=False, limite=40, fino=True,
             continue
         cands.append((mt, p))
     cands.sort(reverse=True)
-    return [fila_de_transcript(p, mt, fino=fino) for mt, p in cands[:limite]]
+    # Un proyecto que se muda deja dos copias del mismo transcript. De una abierta sale la ultima
+    # escrita; de una cerrada, las dos, que puede que solo una tenga carpeta a la que volver.
+    ultima = {p.stem: p for _mt, p in reversed(cands)}
+    cands = [c for c in cands if c[1].stem not in protegidos or ultima[c[1].stem] is c[1]]
+    # El limite es para el historial: una abierta ni se cae por el ni le quita sitio.
+    hueco = {p for _mt, p in [c for c in cands if c[1].stem not in protegidos][:limite]}
+    return [fila_de_transcript(p, mt, fino=fino, abierta=p.stem in protegidos)
+            for mt, p in cands if p in hueco or p.stem in protegidos]
 
 
-def fila_de_transcript(p, mt=None, fino=True):
+def fila_de_transcript(p, mt=None, fino=True, abierta=False):
     """Una fila a partir de un `.jsonl` suelto. Vive aparte porque la quieren dos:
-    el barrido de `sesiones_de_disco` y la busqueda de `--find`."""
+    el barrido de `sesiones_de_disco` y la busqueda de `--find`. `abierta` es que su
+    proceso sigue ahi: entonces no es historial, por mucho que lleve callada."""
     if mt is None:
         try:
             mt = p.stat().st_mtime
@@ -1673,7 +1810,7 @@ def fila_de_transcript(p, mt=None, fino=True):
             "mem_mb": None, "_sin_proceso": True,
             "title": (titulo[:33] + "\u2026") if len(titulo) > 34 else titulo,
             "title_full": titulo, "_dicho": bool(dicho), "pulso": pu,
-            "proyecto": pathlib.Path(e["cwd"] or "").name,
+            "proyecto": nombre_carpeta(e["cwd"]),
             "rama": pu.get("gitBranch", ""),
         }
         if len(_CACHE_DISCO) > 400:
@@ -1688,7 +1825,7 @@ def fila_de_transcript(p, mt=None, fino=True):
         fila["title_full"], fila["_dicho"] = ct, False
         fila["title"] = (ct[:33] + "\u2026") if len(ct) > 34 else ct
     fila["idle"] = max(0.0, time.time() - mt)
-    viva = fila["idle"] <= VIVA
+    viva = abierta or fila["idle"] <= VIVA
     # `working` sale del pulso, que mira el transcript; sin proceso que inspeccionar es
     # lo unico observable, y es honesto: si nadie escribe ahi, no esta trabajando.
     fila["working"] = bool((fila["pulso"].get("escribe")
@@ -2173,9 +2310,8 @@ def buscar(aguja, limite=200, todo=False):
         for linea in crudo.split(b"\n"):
             if a not in plano(linea):
                 continue
-            try:
-                j = json.loads(linea)
-            except Exception:
+            j = lee_linea(linea, p)
+            if j is None:
                 continue
             for quien, texto in _dichos(j):
                 frag = _fragmento(texto, aguja)
@@ -2726,7 +2862,7 @@ def dice_dejadas(ajenas, dudosas):
                          (dudosas, _("{n} left open, could not tell whether Claude is "
                                      "inside: {s}"))):
         if filas:
-            print(texto.format(n=len(filas), s=", ".join(r["name"] for r in filas)))
+            print(texto.format(n=len(filas), s=", ".join(en_una_linea(r["name"]) for r in filas)))
     if ajenas or dudosas:
         print(_("`{p} --stop <name>` closes one by its name.", p=PROG))
     return 1 if dudosas else 0
@@ -2978,6 +3114,12 @@ def _guion(cmd, cwd, espera=0, esperar_enter=False, mensaje="", puerta=None):
     return ruta
 
 
+def _sin_formato(t):
+    """`t` para darselo a tmux como nombre o carpeta de una ventana. Los lee como un formato suyo, y
+    lo que hay en un titulo o en una ruta es texto de otro: tiene que salir escrito y nada mas."""
+    return str(t).replace("#", "##")
+
+
 def _abre_en_tmux(pestanas):
     """Una ventana de tmux por pestana, en la sesion en la que ya estas.
 
@@ -2988,8 +3130,8 @@ def _abre_en_tmux(pestanas):
     hechas = 0
     for titulo, cmd, cwd in pestanas:
         try:
-            r = subprocess.run([TMUX_BIN, "new-window", "-c", cwd,
-                                "-n", str(titulo)[:40],
+            r = subprocess.run([TMUX_BIN, "new-window", "-c", _sin_formato(cwd),
+                                "-n", _sin_formato(str(titulo)[:40]),
                                 "sh %s" % shlex.quote(str(_guion(cmd, cwd)))],
                                capture_output=True)
         except OSError:
@@ -3274,6 +3416,27 @@ def hay_warp():
         for base in (pathlib.Path("/Applications"), HOME / "Applications"))
 
 
+def otra_terminal(r):
+    """Donde sigue abierta una sesion que tmux no ve: su tty, "otra terminal" si no se sabe, o "".
+
+    Una de tmux se MUDA aqui con `attach -d`. Fuera de tmux no hay mudanza: lo unico que
+    queda es `--resume`, y eso con la otra ventana abierta son dos procesos escribiendo un
+    solo transcript. La documentacion de Claude Code avisa de que asi se pierden mensajes.
+    """
+    sid = (r.get("meta") or {}).get("id")
+    if not sid or r.get("abrir") or str(r.get("name", "")).startswith("cc-"):
+        return ""
+    h = registro_cc().get(sid)
+    if not h:
+        return ""
+    try:
+        tty = subprocess.run(["ps", "-o", "tty=", "-p", str(h["pid"])],
+                             capture_output=True, text=True, timeout=5).stdout.strip()
+    except Exception:
+        tty = ""
+    return tty.strip("?-") or _("another terminal")
+
+
 def abrir_sesion(r, callado=False):
     """Abre la sesion en una VENTANA NUEVA de Warp y deja esta terminal en paz.
 
@@ -3361,7 +3524,8 @@ def pestanas_de(rows, modelo=None):
     pestanas, sin_forma = [], []
     for r in rows:
         par = _comando_de(r, modelo)
-        if not par:
+        # Con otro modelo va `--fork-session`, que es una copia con id propio y no estorba.
+        if not par or (not modelo and otra_terminal(r)):
             sin_forma.append(r)
             continue
         cmd, cwd = par
@@ -3792,19 +3956,19 @@ def write_attach_config(rows):
 
 
 def _clean(t):
+    t = limpio(t)
     t = re.sub(r"```.*?```", " ", t, flags=re.S)
     t = re.sub(r"[`*#>\[\]]", "", t)
     t = re.sub(r"\s+", " ", t).strip()
     return t
 
 
-def _user_texts(blob):
+def _user_texts(blob, de=None):
     """Mensajes escritos por el usuario dentro de un trozo de transcript."""
     out = []
     for raw in blob.splitlines():
-        try:
-            d = json.loads(raw)
-        except Exception:
+        d = lee_linea(raw, de)
+        if d is None:
             continue
         if d.get("type") != "user" or d.get("isSidechain"):
             continue
@@ -4014,9 +4178,8 @@ def _uso(path, tope=None):
                 if (b'"usage"' not in raw and b'cost-state' not in raw
                         and b'compact_boundary' not in raw):
                     continue
-                try:
-                    j = json.loads(raw)
-                except Exception:
+                j = lee_linea(raw, path)
+                if j is None:
                     continue
                 tipo = j.get("type")
                 if tipo == "system" and j.get("subtype") == "compact_boundary":
@@ -4328,7 +4491,7 @@ def first_user_text(path, minlen=25, tope=FRASE_MAX):
     reconocibles y el ultimo da basura ('Continua', 'Si procede'), porque una
     conversacion larga acaba en monosilabos. Por eso la fuente es la cabecera.
     """
-    for t in _user_texts(_head(path)):
+    for t in _user_texts(_head(path), path):
         t = _strip_saludo(t)
         if len(t) >= minlen:
             t = _primera_frase(t, tope)
@@ -4338,7 +4501,7 @@ def first_user_text(path, minlen=25, tope=FRASE_MAX):
 
 def last_user_text(path, minlen=40):
     """Ultima instruccion sustancial: no sirve de titulo, si de 'donde se quedo'."""
-    found = [t for t in _user_texts(_tail(path)) if len(t) >= minlen]
+    found = [t for t in _user_texts(_tail(path), path) if len(t) >= minlen]
     if not found:
         try:
             if path.stat().st_size > 512 * 1024:
@@ -4359,11 +4522,11 @@ def label(e, width=34):
     """Titulo de la pestana. Un -n explicito manda; si no, se deriva del transcript,
     porque el basename del cwd deja 8 pestanas llamadas igual."""
     if e.get("title_explicit"):
-        return e["title"]
+        return en_una_linea(e["title"])
     txt = frase_de_titulo(e)
     if txt:
         return (txt[: width - 1] + "\u2026") if len(txt) > width else txt
-    return e.get("title") or "claude"
+    return en_una_linea(e.get("title") or "") or "claude"
 
 
 def hook_line(rows, items):
@@ -4525,7 +4688,8 @@ def _texto_colision(cl):
     # panel mide unas 48 columnas y un path absoluto se come la linea y sale cortado
     # justo por donde informa, que es el final. `src/webhooks.py` distingue tanto como
     # `/Users/tu/code/checkout-api/src/webhooks.py` y cabe.
-    donde = (" · ".join("/".join(f.rsplit("/", 2)[-2:]) for f in cl["ficheros"][:3])
+    donde = (" · ".join(en_una_linea("/".join(f.rsplit("/", 2)[-2:]))
+                        for f in cl["ficheros"][:3])
              if cl["ficheros"]
              else _("same folder") if cl["mismo_directorio"] else _("same repo"))
     trozos = [cl.get("titulo") or cl.get("con") or "", donde]
@@ -4605,7 +4769,7 @@ _BUSCAN = ("Grep", "Glob", "WebSearch", "ToolSearch")
 # sobre los 12 transcripts mas recientes de esta maquina, 2.788 llamadas a Bash y cero
 # a Grep. Mirar solo el nombre de la herramienta dejaria el barrido invisible.
 _BUSCAN_SH = ("grep", "egrep", "fgrep", "rg", "ag", "ack", "find", "fd", "locate")
-_CODIGO = re.compile(r"^Exit code (\d+)\s*\n?")
+_CODIGO = re.compile(r"^Exit code (\d{1,9})(?!\d)\s*\n?")
 # Lo que deja un comando que no devolvio nada. El primero esta medido en los
 # transcripts de esta maquina; los otros dos son los de Grep/Glob y NO se han podido
 # verificar aqui (cero llamadas a esas dos herramientas en los 120 ultimos
@@ -4879,9 +5043,8 @@ def _det_codex(r):
         pass
     eventos = []
     for raw in ultimas_lineas(path, 400):
-        try:
-            j = json.loads(raw)
-        except Exception:
+        j = lee_linea(raw, path)
+        if j is None:
             continue
         if j.get("type") != "response_item":
             continue
@@ -5081,9 +5244,8 @@ def detalles(r):
         # fila —la del cursor— y el coste medido no llega al milisegundo.
         crudos = []
         for raw in ultimas_lineas(t, 100):
-            try:
-                j = json.loads(raw)
-            except Exception:
+            j = lee_linea(raw, t)
+            if j is None:
                 continue
             crudos.append(j)
             for k in ("aiTitle", "lastPrompt", "gitBranch", "cwd"):
@@ -5581,8 +5743,10 @@ def campos_panel(r, d, cwd_cur, ahora=None):
     tope_cur = tope_contexto(pu_cur.get("modelo"), ctx_cur,
                              pu_cur.get("ventana_1m"), pico_de(r))
     campos = [
-        (_("status"), d.get("fase") or "", 9 if (d.get("fase") or "").startswith("te espera")
-         else 7 if (d.get("fase") or "").startswith(("esperando", "escribiendo", "lleva")) else 4),
+        # El color sale del estado y no de la frase: mirando el texto, solo acertaba en
+        # castellano, y en ingles "waiting on you" salia gris.
+        (_("status"), d.get("fase") or "",
+         {"waiting": 9, "in_command": 7, "writing": 7}.get(estado_estable(r), 4)),
         # El cuarto elemento es lo que se copia al pinchar, y aqui NO es
         # lo que se pinta: la etiqueta ensena el nombre corto del proyecto
         # y la rama, pero lo que se pega en una terminal es la ruta entera.
@@ -6148,6 +6312,7 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
 
         marcadas, cur, top, aviso = set(), 0, 0, ""
         filtro, buscando, extra, ancla, ayuda = "", False, [], None, False
+        a_medias = b""                      # los bytes de una letra que aun no ha llegado entera
         vista_now = False
         modo, orden_inv = modo_orden_inicial()
         todas, foco = list(rows), None
@@ -6166,8 +6331,12 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
                 foco = rows[cur]["name"] if rows and 0 <= cur < len(rows) else foco
                 todas = recargar()
                 ultima_recarga = time.monotonic()
-            fuentes = clis_presentes(todas + extra)
-            base = todas + extra
+            # Lo que cargo TAB no se vuelve a leer, y una de ahi que se abra en otra terminal
+            # entra por las vivas: con las dos filas, una sola marca la abriria dos veces.
+            ya = _ids(todas) - {None}
+            base = todas + [r for r in extra if r.get("fuente") != "historial"
+                            or (r.get("meta") or {}).get("id") not in ya]
+            fuentes = clis_presentes(base)
             candidatas = [r for r in base if casa(r, filtro)
                           and (vista == "todas" or cli_de(r) == vista)]
             # Un trozo de transcript por vuelta, empezando por la fila que se esta
@@ -6548,7 +6717,7 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
             d = detalles(rows[cur])
             fu = rows[cur].get("fuente", "claude")
             cwd_cur = d.get("cwd") or (rows[cur].get("meta") or {}).get("cwd") or ""
-            proyecto = pathlib.Path(cwd_cur).name
+            proyecto = nombre_carpeta(cwd_cur)
             ult = _clean(d.get("lastPrompt") or "")
             pistas = [x for x in (
                 _("{f} \u00b7 ENTER resumes it", f=etiqueta_fuente(fu))
@@ -6786,13 +6955,8 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
             # movimiento es un evento, y borrarlo arriba hacia que un "Abierta en una
             # ventana nueva" durara lo que tardas en rozar el raton.
             aviso = ""
-            if c in (ord("n"), ord("N")):
-                vista_now = True
-                continue
-            if c == ord("?"):
-                ayuda = True
-                continue
-
+            # El filtro va ANTES que cualquier tecla con letra: por debajo de `n` y de `?` no
+            # se podia escribir ninguna de las dos, y "coupon" abria la vista de `n`.
             if buscando:                    # modo filtro: casi todo es texto
                 if c == -1:
                     continue
@@ -6804,11 +6968,26 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
                         buscando = False
                 elif 32 <= c < 127:
                     filtro += chr(c)
-                    cur = 0
+                    cur, a_medias = 0, b""
+                elif 128 <= c < 256:
+                    # Una tilde o una enie llegan byte a byte. Se juntan hasta que forman letra.
+                    a_medias += bytes((c,))
+                    try:
+                        filtro += a_medias.decode("utf-8")
+                        cur, a_medias = 0, b""
+                    except UnicodeDecodeError:
+                        if len(a_medias) >= 4:       # lo que manda no es UTF-8
+                            a_medias = b""
                 continue
 
+            if c in (ord("n"), ord("N")):
+                vista_now = True
+                continue
+            if c == ord("?"):
+                ayuda = True
+                continue
             if c == ord("/"):
-                buscando, filtro, cur = True, "", 0
+                buscando, filtro, cur, a_medias = True, "", 0, b""
                 continue
             # `s` y `S` viven aqui, con `/` y TAB, porque son lo mismo: mandan sobre QUE
             # se ve y en que sitio, no sobre la fila. Y el cursor sigue a SU sesion en
@@ -6924,17 +7103,17 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
                 # Antes, sin nada marcado, `r` abria TODAS las visibles de una vez. Es
                 # la tecla de al lado de las flechas y el gesto no se puede deshacer:
                 # ahora hay que decir cuales.
-                if not marcadas:
+                sel = [r for r in base if r["name"] in marcadas]
+                if not sel:                 # ni marcadas, ni sigue en la lista la que lo estaba
+                    marcadas.clear()
                     aviso = _("Mark which ones you want to resume first.")
                     continue
-                sel = [r for r in base if r["name"] in marcadas]
                 # Las que ya tenian pestana en otra ventana NO se caen de la lista.
                 # Se caian, y ese era el bug: marcabas seis, cuatro estaban abiertas en
                 # el otro Warp y solo se abrian dos — y si las seis lo estaban, ninguna.
                 # "Abrir aqui" es justo el gesto de traerselas, no de saltarselas; el
                 # `attach -d` de `_comando_de` las muda de ventana en vez de duplicarlas.
                 con_pestana = [r for r in sel if r["attached"]]
-                _sin_forma = pestanas_de(sel)[1]
                 if not ejecutar:
                     res["out"] = ("reopen", sel)
                     return
@@ -6961,13 +7140,26 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
                 # Igual que en el relevo: el modelo solo va si se eligio, sin cambiar la
                 # firma del `ejecutar` de siempre cuando no lo hay.
                 extra_m = (modelo_reabrir,) if modelo_reabrir else ()
+                # Aqui y no antes: con otro modelo es una copia aparte y si se puede. Y con el
+                # registro recien leido, que en dos segundos da tiempo a abrirla o a cerrarla.
+                _CACHE_CC.clear()
+                donde_esta = {} if modelo_reabrir else {r["name"]: otra_terminal(r) for r in sel}
+                otras = [t for t in donde_esta.values() if t]
+                sel = [r for r in sel if not donde_esta.get(r["name"])]
+                if not sel:
+                    aviso = _("Still open in {t}: go there. A second copy loses messages.", t=", ".join(otras))
+                    continue
+                _sin_forma = [r for r in sel if not _comando_de(r, modelo_reabrir)]
                 aviso, todas = ejecutar("reopen", sel, donde, *extra_m)
                 fuera = ([_("{n} moved here from another tab", n=len(con_pestana))]
-                         if con_pestana
-                         else []) + ([_("{n} cannot be opened from here",
-                                        n=len(_sin_forma))] if _sin_forma else [])
+                         if con_pestana else [])
+                if _sin_forma:
+                    fuera.append(_("{n} cannot be opened from here", n=len(_sin_forma)))
                 if fuera:
                     aviso += " \u00b7 " + ", ".join(fuera)
+                if otras:                   # delante: en 80 columnas el final se recorta
+                    aviso = (_("{n} left alone, open in {t}", n=len(otras), t=", ".join(otras))
+                             + " \u00b7 " + aviso)
                 res["toco"] = True
                 marcadas.clear()
                 ancla = None
@@ -6976,6 +7168,14 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
                 # No se sale del selector: la pestana desde la que miras la lista
                 # se queda como estaba y puedes abrir otra a continuacion.
                 if rows[cur].get("_vacio"):
+                    continue
+                if rows[cur].get("_demo"):  # sin Warp el selector se cerraba sin decir por que
+                    aviso = _("Nothing opens in the demo. With your own sessions, ENTER does.")
+                    continue
+                _CACHE_CC.clear()
+                otra = otra_terminal(rows[cur])
+                if otra:
+                    aviso = _("Still open in {t}: go there. A second copy loses messages.", t=otra)
                     continue
                 if not hay_warp():
                     res["out"] = ("open", [rows[cur]])
@@ -7015,14 +7215,9 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
                     continue
                 aviso = _("Cancelled, nothing was closed.")
 
-    # Limpiar la pantalla ANTES de entrar en curses, no desde dentro: `clearok` deja
-    # que curses decida, y lo que quedo escrito en la terminal antes de arrancar
-    # sobrevivio igual en la grabacion (una `s` suelta del comando anterior).
-    try:
-        sys.stdout.write("\033[2J\033[3J\033[H")
-        sys.stdout.flush()
-    except Exception:
-        pass
+    # Aqui NO se limpia la terminal. Curses pinta en la pantalla alternativa y al salir vuelve
+    # lo que habia. Un `\033[3J` puesto para que una grabacion saliera limpia borraba el
+    # historial entero de quien lo abria, y los aciertos que `--find` acababa de escribir.
     try:
         curses.wrapper(run)
     except Exception:
@@ -7055,6 +7250,7 @@ ANTIGRAVITY = HOME / ".gemini/antigravity-cli/conversations"
 
 
 def _fila_externa(fuente, sid, titulo, epoch, abrir, cwd=""):
+    titulo = en_una_linea(titulo)
     return {"name": sid, "created": int(epoch or 0), "attached": False,
             "meta": {"cwd": cwd}, "pid": "", "mem_mb": None,
             "title": (titulo[:33] + "\u2026") if len(titulo) > 34 else titulo,
@@ -7084,11 +7280,8 @@ def sesiones_codex(limite=40):
     vistos = {}
     try:
         for linea in _tail(CODEX_INDEX, 512 * 1024).decode("utf-8", "replace").splitlines():
-            try:
-                j = json.loads(linea)
-            except Exception:
-                continue
-            if j.get("id"):
+            j = lee_linea(linea, CODEX_INDEX)
+            if j and j.get("id"):
                 vistos[j["id"]] = j
     except Exception:
         return []
@@ -7133,8 +7326,8 @@ def _cwd_codex(ids):
     for sid, f in suyos.items():
         try:
             with f.open("r", errors="replace") as fh:
-                cab = json.loads(fh.readline())
-        except Exception:
+                cab = lee_linea(fh.readline(), f) or {}
+        except OSError:
             continue
         pay = cab.get("payload") or {}
         cwd = pay.get("cwd") or ""
@@ -7302,7 +7495,11 @@ def orphans():
             continue
         e["_transcript"] = transcript_of(e)
         out.append(e)
-    return out
+    # Reabierta a mano, sin el lanzador: lo dice el CLI. Se mira lo ultimo y sin cache, porque
+    # `--yes` reanuda lo que salga de aqui sin preguntar.
+    _CACHE_CC.clear()
+    abiertas = registro_cc()
+    return [e for e in out if e.get("id") not in abiertas]
 
 
 def describe(e):
@@ -7313,13 +7510,13 @@ def describe(e):
     flags = " ".join(e.get("resume_flags__list") or [])
     extra = f"   flags {flags}" if flags else ""
     line = (f"  {label(e):<34} {sid}  [{ok}]\n"
-            + "      cwd " + str(cwd) + "   "
+            + "      cwd " + en_una_linea(str(cwd)) + "   "
             + _("opened {t}", t=started) + extra)
     if e.get("_transcript"):
         ultimo = last_user_text(e["_transcript"])
         if ultimo and not ultimo.lower().startswith(label(e).rstrip("\u2026").lower()[:24]):
             line += "\n      " + _("last:") + f" {ultimo[:88]}"
-    return line
+    return limpio(line)                    # la fecha y las opciones salen de un fichero aparte
 
 
 def write_launch_config(items, modelo=None):
@@ -7520,6 +7717,7 @@ def _T():
         "First get your bearings in that directory, then carry on the work above.":
             "Ori\u00e9ntate primero en ese directorio y luego sigue con el trabajo de arriba.",
         "{n} moved here from another tab": "{n} tra\u00eddas de otra pesta\u00f1a",
+        "{n} left alone, open in {t}": "{n} sin tocar, abierta(s) en {t}",
         "{n} cannot be opened from here": "{n} no se saben abrir desde aqu\u00ed",
         "None of those can be opened from here.":
             "Ninguna de esas se sabe abrir desde aqu\u00ed.",
@@ -7584,6 +7782,9 @@ def _T():
         "{n} compaction(s)": "{n} compactaci\u00f3n(es)",
         "(nothing matches)": "(nada coincide)",
         "All sessions": "Todas las sesiones",
+        "Still open in {t}: go there. A second copy loses messages.":
+            "Sigue abierta en {t}: ve allí. Una segunda copia pierde mensajes.",
+        "another terminal": "otra terminal",
         "Cancelled, nothing was closed.": "Cancelado, no se ha cerrado nada.",
         "The terminal is too short for the confirm box.":
             "La terminal es demasiado baja para el cuadro de confirmar.",
@@ -7592,6 +7793,8 @@ def _T():
         "Discard": "Descartar",
         "Discarded {n} entries.": "Descartadas {n} entradas.",
         "Don't know how to open that one.": "No sé cómo abrir esa.",
+        "Nothing opens in the demo. With your own sessions, ENTER does.":
+            "En la demo no se abre nada. Con tus sesiones, ENTER sí.",
         "Don't know how to open {s}.": "No sé cómo abrir {s}.",
         "ENTER": "ENTER",
         "▸ another session is writing here too": "▸ otra sesión escribe aquí también",
@@ -7664,6 +7867,8 @@ def _T():
         "`{p}` to manage them": "`{p}` para gestionarlas",
         "all": "todas",
         "and {n} more": "y {n} más",
+        "{n} history file(s) with something sereno does not understand, skipped:":
+            "{n} fichero(s) del historial con algo que sereno no entiende, y se lo ha saltado:",
         "arrows": "flechas",
         "click selects, double click opens": "click selecciona, doble click abre",
         "underlined values copy when you click them":
@@ -7831,7 +8036,7 @@ def _T():
 _T()
 
 
-VERSION = "1.43.0"
+VERSION = "1.44.0"
 
 
 # Los que existen, y cuales se llevan el argumento siguiente. Sin esta lista un flag
@@ -7862,9 +8067,8 @@ def _cwd_de_cabecera(path, tope=40):
             for i, linea in enumerate(f):
                 if i > tope:
                     break
-                try:
-                    j = json.loads(linea)
-                except Exception:
+                j = lee_linea(linea, path)
+                if j is None:
                     continue
                 cwd = j.get("cwd") or (j.get("meta") or {}).get("cwd")
                 if cwd:
@@ -7923,7 +8127,7 @@ def peso_historial(tope=20):
             if sin_sitio:
                 n_sin_sitio += 1
                 bytes_sin_sitio += tam
-            clave = pathlib.Path(cwd).name if cwd else _proyecto_de_dir(d.name).name
+            clave = nombre_carpeta(cwd or _proyecto_de_dir(d.name)) or en_una_linea(d.name)
             e = por_proyecto.setdefault(clave, {"proyecto": clave, "ficheros": 0,
                                                 "bytes": 0, "bytes_sin_sitio": 0})
             e["ficheros"] += 1
@@ -7992,7 +8196,8 @@ def que_hacen(tope_eventos=3):
     las filas en vez de para una: son 9-16 transcripts, no los 595 del historial.
     """
     filas = []
-    for r in ordena(live_sessions(con_ram=False), "activity"):
+    # Lo fino solo en las de disco: sin ello salen sin titulo. Las de tmux ya lo traen.
+    for r in ordena(live_sessions(con_ram=False, fino_disco=True), "activity"):
         if r.get("fuente", "claude") != "claude":
             continue          # las del historial no estan haciendo nada por definicion
         d = detalles(r)
@@ -9095,6 +9300,12 @@ def main():
                               else _("{n} stopped.", n=n))
             return dice_dejadas(ajenas, dudosas) or rc
 
+    # `--yes` reabre sin preguntar. Las que siguen abiertas en otra terminal no se pueden
+    # reabrir, y si no hay mas, toca mirar las huerfanas como si no estuvieran.
+    if "--yes" in argv and not {"--json", "--list", "--hook"} & set(argv):
+        _CACHE_CC.clear()
+        rows = [r for r in rows if not otra_terminal(r)]
+
     # ── sesiones vivas en tmux: siguen corriendo con Warp cerrado ──
     if rows:
         if "--json" in argv:
@@ -9171,7 +9382,7 @@ def main():
     if not items:
         hist = sesiones_de_disco(limite=40)
         if hist:
-            if hook or (not sys.stdin.isatty() and "--list" not in argv):
+            if hook or (("--yes" in argv or not sys.stdin.isatty()) and "--list" not in argv):
                 return 0           # al abrir terminal no se avisa de historial viejo
             if "--json" in argv:
                 print_json(hist)
@@ -9181,7 +9392,7 @@ def main():
                 print_live(hist)
                 return 0
             def recargar():
-                return sesiones_de_disco(limite=40)
+                return sesiones_de_disco(limite=40, protegidos=set(registro_cc()))
 
             accion = pick_ui(hist, ejecutar=ejecutor(recargar), recargar=recargar)
             if accion and accion[0] == "open":
@@ -9304,4 +9515,6 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    salida = main()
+    dice_raros()
+    sys.exit(salida)
