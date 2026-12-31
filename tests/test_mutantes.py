@@ -662,7 +662,7 @@ MUTANTES = [
     ("el guion de la pestana no se borra antes del exec",
      '"rm -f -- %s\\n"', '"true %s\\n"', "test_tmux_de_verdad.py"),
     ("el titulo de la sesion no llega al nombre de la ventana",
-     '"-n", str(titulo)[:40],\n                                "sh %s"',
+     '"-n", _sin_formato(str(titulo)[:40]),\n                                "sh %s"',
      '"-n", "x",\n                                "sh %s"', "test_tmux_de_verdad.py"),
     # ── iTerm2 y kitty: la forma exacta salio de medir, no del --help ────────
     ("kitty vuelve a --single-instance y solo se abre una de las tres",

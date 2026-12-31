@@ -2999,6 +2999,12 @@ def _guion(cmd, cwd, espera=0, esperar_enter=False, mensaje="", puerta=None):
     return ruta
 
 
+def _sin_formato(t):
+    """`t` para darselo a tmux como nombre o carpeta de una ventana. Los lee como un formato suyo, y
+    lo que hay en un titulo o en una ruta es texto de otro: tiene que salir escrito y nada mas."""
+    return str(t).replace("#", "##")
+
+
 def _abre_en_tmux(pestanas):
     """Una ventana de tmux por pestana, en la sesion en la que ya estas.
 
@@ -3009,8 +3015,8 @@ def _abre_en_tmux(pestanas):
     hechas = 0
     for titulo, cmd, cwd in pestanas:
         try:
-            r = subprocess.run([TMUX_BIN, "new-window", "-c", cwd,
-                                "-n", str(titulo)[:40],
+            r = subprocess.run([TMUX_BIN, "new-window", "-c", _sin_formato(cwd),
+                                "-n", _sin_formato(str(titulo)[:40]),
                                 "sh %s" % shlex.quote(str(_guion(cmd, cwd)))],
                                capture_output=True)
         except OSError:

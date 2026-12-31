@@ -229,6 +229,16 @@ def main():
     if "-T" not in argv:
         fallos.append("kitty no recibe el titulo en `-T`")
 
+    # A tmux, el nombre y la carpeta sin nada que pueda leer como un formato suyo: el titulo lo
+    # escribe el modelo, y puede venir de una pagina. Se corta antes de escapar, que si no se
+    # parte un `##`.
+    vistas.clear()
+    ns3["_abre_en_tmux"]([("x" * 39 + "#{pid}", "echo x", "/a/#{pid}/#b")])
+    argv = vistas[-1] if vistas else []
+    for op, espera in (("-n", "x" * 39 + "##"), ("-c", "/a/##{pid}/##b")):
+        if op not in argv or argv[argv.index(op) + 1] != espera:
+            fallos.append(f"a tmux le llega {op} sin escapar: {argv}")
+
     vistas.clear()
     ns3["_abre_en_iterm"]([("t", "echo x", str(tmp))])
     argv = vistas[-1] if vistas else []
