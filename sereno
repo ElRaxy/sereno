@@ -186,6 +186,34 @@ def read_entry(path):
     return data
 
 
+# ─────────────── el texto de otro no le da ordenes a tu terminal ───────────────
+# Un titulo lo escribe el modelo, y puede ser lo que habia en una pagina o en un fichero que
+# leyo. Impreso tal cual, `ESC[2J` borra la pantalla, `ESC]0;` le cambia el nombre a la ventana y
+# un U+202E da la vuelta a lo que sigue. Van fuera las secuencias enteras, para que no quede el
+# `[31m` suelto, y detras lo que ande solo. El salto de linea y el tabulador se quedan.
+_SUELTA = "[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
+_ORDENES = re.compile("(?:\x1b\\[|\x9b)[0-?]*[ -/]*[@-~]"
+                      "|(?:\x1b\\]|\x9d)[^\x07\x1b\x9c\\n]*(?:\x07|\x1b\\\\|\x9c)?"
+                      "|" + _SUELTA)
+_HAY_ORDEN = re.compile(_SUELTA)
+
+
+def limpio(t):
+    """`t` sin nada que le de ordenes a la terminal."""
+    # Casi nada trae ninguna, y mirarlo antes cuesta seis veces menos que sustituir.
+    return _ORDENES.sub("", t) if _HAY_ORDEN.search(t) else t
+
+
+def en_una_linea(t):
+    """Lo mismo y sin saltos: uno en un titulo pinta debajo una fila que no existe."""
+    return " ".join(limpio(t).split())
+
+
+def nombre_carpeta(ruta):
+    """El nombre de una carpeta, para ensenarlo. Para entrar en ella vale la ruta, sin tocar."""
+    return en_una_linea(pathlib.Path(ruta or "").name)
+
+
 # ─────────────── una linea del historial, con los tipos que toca ───────────────
 # El historial lo escribe otro programa, y un fichero se estropea. Los tipos se miran aqui, una
 # vez, y no en cada sitio que los usa: un `cwd` con un numero dentro cerraba el selector y todas
@@ -203,6 +231,9 @@ _TIPOS_LINEA = dict(
 # Mas tokens o mas dolares que esto no los hay: es un fichero estropeado. Y uno de cuatrocientas
 # cifras, o un infinito, revienta al echar la cuenta.
 _TOPE_CIFRA = 10 ** 12
+# Lo que se ensena de ahi, y si va en una linea o en las que traiga (con `content`).
+_EN_UNA_LINEA = ("aiTitle", "customTitle", "gitBranch", "thread_name", "branch", "name", "model")
+_EN_VARIAS = ("lastPrompt", "text")
 # Los ficheros que traian algo raro en esta ejecucion. Los dice `dice_raros()` al acabar.
 RAROS = set()
 
@@ -222,21 +253,34 @@ def lee_linea(raw, de=None):
             j = json.loads(json.dumps(j, ensure_ascii=False).encode("utf-8", "replace"))
     except Exception:
         return None
+    # Un control no va suelto en un JSON: va como `\\u001b`. Asi que en una linea de ASCII sin
+    # ningun `\\u` no hay nada que limpiar, y no se recorre el texto entero para saberlo.
+    limpiar = not raw.isascii() or "\\u" in raw or "\x7f" in raw
     raro = not isinstance(j, dict)
     por_mirar = [] if raro else [j]
     while por_mirar:
         d = por_mirar.pop()
-        for k in [k for k in d if k in _TIPOS_LINEA]:
-            v = d[k]
-            if (not isinstance(v, _TIPOS_LINEA[k])
+        for k, v in list(d.items()):
+            if k == "content":
+                if isinstance(v, list):
+                    por_mirar += [b for b in v if isinstance(b, dict)]
+                elif limpiar and isinstance(v, str):
+                    d[k] = limpio(v)
+                continue
+            tipo = _TIPOS_LINEA.get(k)
+            if tipo is None:
+                continue
+            if (not isinstance(v, tipo)
                     or isinstance(v, (int, float)) and not 0 <= v <= _TOPE_CIFRA
                     or k == "cwd" and "\0" in v):        # ninguna carpeta lo lleva
                 raro = raro or v is not None         # un `null` es que no hay, y es normal
                 del d[k]
-            elif isinstance(v, dict):
+            elif tipo is dict:
                 por_mirar.append(v)
-        if isinstance(d.get("content"), list):
-            por_mirar += [b for b in d["content"] if isinstance(b, dict)]
+            elif k in _EN_UNA_LINEA:
+                d[k] = en_una_linea(v)
+            elif limpiar and k in _EN_VARIAS:
+                d[k] = limpio(v)
     if raro and de is not None:
         RAROS.add(str(de))
     return j if isinstance(j, dict) else None
@@ -250,7 +294,7 @@ def dice_raros(tope=3):
     print("\n" + _("{n} history file(s) with something sereno does not understand, skipped:",
                    n=len(RAROS)), file=sys.stderr)
     for p in sorted(RAROS)[:tope]:
-        print("  " + p, file=sys.stderr)
+        print("  " + en_una_linea(p), file=sys.stderr)
     if len(RAROS) > tope:
         print("  " + _("and {n} more", n=len(RAROS) - tope), file=sys.stderr)
 
@@ -538,12 +582,12 @@ def tmux_list():
     if r.returncode != 0:
         return []                      # sin servidor = sin sesiones, no es error
     out, vistas = [], set()
-    for line in r.stdout.splitlines():
+    for line in r.stdout.split("\n"):    # y no `splitlines()`, que parte tambien por un U+0085
         parts = line.split("\t")
         if len(parts) != 6 or parts[0] in vistas:
             continue
         vistas.add(parts[0])
-        titulo = parts[3].lstrip("\u2733\u2734\u2735* ").strip()
+        titulo = en_una_linea(parts[3]).lstrip("\u2733\u2734\u2735* ").strip()
         # Un panel que aun no ha emitido titulo propio se queda con el hostname:
         # El hostname por defecto de un portatil no identifica ninguna sesion, asi
         # que cuenta como titulo generico.
@@ -1492,12 +1536,13 @@ def live_sessions(con_ram=False, con_disco=True, fino=None, solo_activas=True,
             "name": name, "created": created, "attached": attached,
             "meta": e, "pid": pid, "_tmux": sid,
             "mem_mb": mem.get(pid),
-            "title": (propio[:33] + "\u2026") if len(propio) > 34 else (propio or (label(e) if e else name)),
-            "title_full": propio or (label(e, 200) if e else name),
+            "title": (propio[:33] + "\u2026") if len(propio) > 34
+                     else (propio or (label(e) if e else en_una_linea(name))),
+            "title_full": propio or (label(e, 200) if e else en_una_linea(name)),
             "_dicho": not propio and bool(frase_de_titulo(e)),
             "idle": idle_secs(e),
             "pulso": pu,
-            "proyecto": pathlib.Path(pu.get("cwd") or e.get("cwd") or "").name,
+            "proyecto": nombre_carpeta(pu.get("cwd") or e.get("cwd")),
             "rama": pu.get("gitBranch", ""),
             "working": None if pu["escribe"] is None
                        else bool((pu["escribe"] and not pu.get("cerrado"))
@@ -1765,7 +1810,7 @@ def fila_de_transcript(p, mt=None, fino=True, abierta=False):
             "mem_mb": None, "_sin_proceso": True,
             "title": (titulo[:33] + "\u2026") if len(titulo) > 34 else titulo,
             "title_full": titulo, "_dicho": bool(dicho), "pulso": pu,
-            "proyecto": pathlib.Path(e["cwd"] or "").name,
+            "proyecto": nombre_carpeta(e["cwd"]),
             "rama": pu.get("gitBranch", ""),
         }
         if len(_CACHE_DISCO) > 400:
@@ -2817,7 +2862,7 @@ def dice_dejadas(ajenas, dudosas):
                          (dudosas, _("{n} left open, could not tell whether Claude is "
                                      "inside: {s}"))):
         if filas:
-            print(texto.format(n=len(filas), s=", ".join(r["name"] for r in filas)))
+            print(texto.format(n=len(filas), s=", ".join(en_una_linea(r["name"]) for r in filas)))
     if ajenas or dudosas:
         print(_("`{p} --stop <name>` closes one by its name.", p=PROG))
     return 1 if dudosas else 0
@@ -3911,6 +3956,7 @@ def write_attach_config(rows):
 
 
 def _clean(t):
+    t = limpio(t)
     t = re.sub(r"```.*?```", " ", t, flags=re.S)
     t = re.sub(r"[`*#>\[\]]", "", t)
     t = re.sub(r"\s+", " ", t).strip()
@@ -4476,11 +4522,11 @@ def label(e, width=34):
     """Titulo de la pestana. Un -n explicito manda; si no, se deriva del transcript,
     porque el basename del cwd deja 8 pestanas llamadas igual."""
     if e.get("title_explicit"):
-        return e["title"]
+        return en_una_linea(e["title"])
     txt = frase_de_titulo(e)
     if txt:
         return (txt[: width - 1] + "\u2026") if len(txt) > width else txt
-    return e.get("title") or "claude"
+    return en_una_linea(e.get("title") or "") or "claude"
 
 
 def hook_line(rows, items):
@@ -4642,7 +4688,8 @@ def _texto_colision(cl):
     # panel mide unas 48 columnas y un path absoluto se come la linea y sale cortado
     # justo por donde informa, que es el final. `src/webhooks.py` distingue tanto como
     # `/Users/tu/code/checkout-api/src/webhooks.py` y cabe.
-    donde = (" · ".join("/".join(f.rsplit("/", 2)[-2:]) for f in cl["ficheros"][:3])
+    donde = (" · ".join(en_una_linea("/".join(f.rsplit("/", 2)[-2:]))
+                        for f in cl["ficheros"][:3])
              if cl["ficheros"]
              else _("same folder") if cl["mismo_directorio"] else _("same repo"))
     trozos = [cl.get("titulo") or cl.get("con") or "", donde]
@@ -6670,7 +6717,7 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
             d = detalles(rows[cur])
             fu = rows[cur].get("fuente", "claude")
             cwd_cur = d.get("cwd") or (rows[cur].get("meta") or {}).get("cwd") or ""
-            proyecto = pathlib.Path(cwd_cur).name
+            proyecto = nombre_carpeta(cwd_cur)
             ult = _clean(d.get("lastPrompt") or "")
             pistas = [x for x in (
                 _("{f} \u00b7 ENTER resumes it", f=etiqueta_fuente(fu))
@@ -7203,6 +7250,7 @@ ANTIGRAVITY = HOME / ".gemini/antigravity-cli/conversations"
 
 
 def _fila_externa(fuente, sid, titulo, epoch, abrir, cwd=""):
+    titulo = en_una_linea(titulo)
     return {"name": sid, "created": int(epoch or 0), "attached": False,
             "meta": {"cwd": cwd}, "pid": "", "mem_mb": None,
             "title": (titulo[:33] + "\u2026") if len(titulo) > 34 else titulo,
@@ -7462,13 +7510,13 @@ def describe(e):
     flags = " ".join(e.get("resume_flags__list") or [])
     extra = f"   flags {flags}" if flags else ""
     line = (f"  {label(e):<34} {sid}  [{ok}]\n"
-            + "      cwd " + str(cwd) + "   "
+            + "      cwd " + en_una_linea(str(cwd)) + "   "
             + _("opened {t}", t=started) + extra)
     if e.get("_transcript"):
         ultimo = last_user_text(e["_transcript"])
         if ultimo and not ultimo.lower().startswith(label(e).rstrip("\u2026").lower()[:24]):
             line += "\n      " + _("last:") + f" {ultimo[:88]}"
-    return line
+    return limpio(line)                    # la fecha y las opciones salen de un fichero aparte
 
 
 def write_launch_config(items, modelo=None):
@@ -8079,7 +8127,7 @@ def peso_historial(tope=20):
             if sin_sitio:
                 n_sin_sitio += 1
                 bytes_sin_sitio += tam
-            clave = pathlib.Path(cwd or _proyecto_de_dir(d.name)).name or d.name
+            clave = nombre_carpeta(cwd or _proyecto_de_dir(d.name)) or en_una_linea(d.name)
             e = por_proyecto.setdefault(clave, {"proyecto": clave, "ficheros": 0,
                                                 "bytes": 0, "bytes_sin_sitio": 0})
             e["ficheros"] += 1

@@ -13,6 +13,9 @@ Y lo mismo con el historial, que escribe otro programa. Un numero donde va la ca
 modelo o el titulo cerraba el selector y todas las listas, tambien `--json`. Aqui se cambia
 cada dato de un historial bueno, uno a uno, por diez cosas que no son: nada puede reventar, y
 el fichero se dice.
+
+Y lo que trae no le da ordenes a tu terminal. Un titulo con `ESC[2J` dentro borraba la pantalla en
+`--list`, en `--find` y en `--disk`.
 """
 import contextlib, copy, io, json, os, pathlib, re, subprocess, sys, tempfile
 
@@ -128,6 +131,8 @@ def historial_raro(ns):
         # El codigo de salida de una orden, con mas cifras de las que `int()` admite.
         largo = json.loads(json.dumps(BUENO).replace("Exit code 1", "Exit code " + "9" * 5000))
         prueba(largo, "codigo de salida de 5000 cifras")
+        if ns["_texto_resultado"]({"content": "Exit code " + "9" * 5000})[1] is not None:
+            fallos.append("5000 cifras no son un codigo de salida")
         for ruta in ("/x/a\0b", "/" + "a" * 5000):
             try:
                 if ns["raiz_repo"](ruta) or ns["hay_sitio"]("/x/a\0b"):
@@ -169,6 +174,71 @@ def de_punta_a_punta():
                                                           else "se dice al abrir una terminal"))
     return fallos
 
+# Color, borrar la pantalla, el nombre de la ventana, texto del reves, el CSI de un byte y un salto.
+VENENO = "A\x1b[35;7mB\x1b[2J\x1b]0;otro\x07\u202e\u200e\u200f\u061c\x9b31m\r\nC"
+DE_SERENO = re.compile("\x1b\\[[012]m")                 # negrita, atenuado y fin: las suyas
+MANDAN = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]|otro")
+INTACTOS = ("type", "subtype", "timestamp", "id", "tool_use_id", "role", "stop_reason")
+
+
+def _envenena(x, clave=""):
+    if isinstance(x, dict):
+        return {k: _envenena(v, k) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_envenena(v) for v in x]
+    if not isinstance(x, str) or clave in INTACTOS:
+        return x
+    return "claude-" + VENENO if clave == "model" else x + VENENO + " en la tienda que falla a ratos"
+
+
+def sin_ordenes(ns):
+    """Ni una orden de las que traiga un historial llega a la terminal, salga por donde salga."""
+    fallos = []
+    if ns.get("limpio", str)("uno\tdos\n\x1b[1mtres") != "uno\tdos\ntres":
+        fallos.append("limpio se lleva los saltos y los tabuladores, que no son ordenes")
+    # Cada una sola en su linea, y escrita de las dos maneras que admite JSON: la que no es ASCII
+    # puede venir tal cual, y un DEL tambien. Mirar solo si hay `\\u` se las dejaba.
+    for orden in ("\x1b[2J", "\x7f", "\x9b2J", "\x9d0;otro\x9c", "\u202e", "\u2066", "\u200f", "\u061c"):
+        for ascii_ in (True, False):
+            j = ns["lee_linea"](json.dumps({"text": "a" + orden + "b"}, ensure_ascii=ascii_))
+            if j["text"] != "ab":
+                fallos.append("%r pasa dentro de una linea: %r" % (orden, j["text"]))
+    with tempfile.TemporaryDirectory(dir=str(pathlib.Path.home())) as d:
+        ns["PROJECTS"] = pathlib.Path(d)
+        p = pathlib.Path(d) / "-x-app" / (UUID % 1 + ".jsonl")
+        p.parent.mkdir()
+        ns["de_usar_y_tirar"] = lambda ruta: False
+        ns["cwd_procesos"] = lambda pids: {}
+        titulos = [l for l in BUENO if l["type"] != "ai-title"]
+        for que, lineas in (("con titulo", BUENO), ("sin titulo", titulos)):
+            p.write_text("\n".join(json.dumps(_envenena(l)) for l in lineas) + "\n")
+            ns["_CACHE_DISCO"].clear()
+            e = {"id": UUID % 1, "_transcript": p, "cwd": "/x/" + VENENO, "title": VENENO,
+                 "started": VENENO, "resume_flags__list": [VENENO]}
+            externa = ns["_fila_externa"]("codex", "s1", VENENO, 1.0, ["codex"])
+            for nombre, pinta in (
+                    ("--list", lambda: ns["print_live"](ns["live_sessions"](con_ram=False, fino=True) + [externa])),
+                    ("--now", ns["cmd_now"]), ("--hoy", ns["cmd_hoy"]), ("--disk", ns["cmd_disk"]),
+                    ("--find", lambda: ns["print_hallazgos"](ns["buscar"]("tienda"), "tienda")),
+                    ("huerfana", lambda: print(ns["describe"](e))),
+                    ("huerfana con nombre", lambda: print(ns["describe"](dict(e, title_explicit="1")))),
+                    ("choque", lambda: print(ns["_texto_colision"]({
+                        "ficheros": ["/x/" + VENENO], "titulo": "t", "segundos_desde_la_ultima": None})))):
+                with contextlib.redirect_stdout(io.StringIO()) as f:
+                    pinta()
+                sale = f.getvalue()
+                if len(sale) < 5:
+                    fallos.append("%s, %s: no sale nada que mirar" % (nombre, que))
+                pasa = sorted(set(MANDAN.findall(DE_SERENO.sub("", sale))))
+                if pasa:
+                    fallos.append("%s, %s: llegan a la terminal %r" % (nombre, que, pasa))
+            fila = ns["fila_de_transcript"](p)
+            if "\n" in fila["title_full"] + fila["proyecto"] + fila["rama"]:
+                fallos.append("%s: un salto de linea pinta una fila que no existe" % que)
+            if fila["meta"]["cwd"] != "/x/app" + VENENO + " en la tienda que falla a ratos":
+                fallos.append("la ruta para entrar en la carpeta ya no es la que era")
+    return fallos
+
 
 def main():
     os.environ["SERENO_TMUX_SOCK"] = "no-existe-este-socket"
@@ -185,7 +255,7 @@ def main():
         fallos.append("read_entry devolvio vacio")
     elif e.get("id") != "abc" or e.get("tmux_session") != "claude-1":
         fallos.append(f"claves perdidas: {e}")
-    fallos += historial_raro(ns) + de_punta_a_punta()
+    fallos += historial_raro(ns) + de_punta_a_punta() + sin_ordenes(ns)
     if fallos:
         print("FALLA:", *fallos[:20], sep="\n  ")
         return 1
