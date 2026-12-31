@@ -579,8 +579,7 @@ sereno --json | jq -r '.sessions[] | .session_id'   # to hand to `claude --resum
 **With no live session, `--json` returns the Claude Code history instead**, or the orphans
 in the registry if there is no history. `select(.source == "claude")` drops the history, not the
 orphans. The other CLIs that `TAB` shows are not in
-`--json`, with or without `--all`. Outside tmux, a session that finished its turn over 90 seconds
-ago is not in it either; there, `--all` does add it.
+`--json`, with or without `--all`.
 
 **`schema` tells you whether your script still works.** The envelope carries `sereno` (the
 program version) and `schema` (the contract version). They move for different reasons: `sereno`
@@ -1213,8 +1212,10 @@ session in a **new window** instead of taking over the one you're reading.
 
 Both optional. Without them you lose the memory column — which then takes no space at all, rather
 than sitting there empty — and closing sessions, and `ENTER` execs into the session in the current
-terminal. You also lose sight of the idle ones: outside tmux, a session that finished its turn more
-than 90 seconds ago counts as history even if its window is still open. Press `TAB` to see it.
+terminal, unless it's still open in another one: then it tells you which, because a second copy of
+the same session loses messages. The idle ones stay in the list for as long as their window is open: Claude Code notes its
+live processes in `~/.claude/sessions` and sereno reads that. A Claude Code too old to write it
+leaves only the transcript, and then a session quiet for 90 seconds is behind `TAB`.
 
 **Several at once** — `r` and `c` — goes through one of these. `r` asks which, when more than
 one is around; with a single one there is nothing to choose and no box appears — unless
@@ -1389,9 +1390,8 @@ Check `ls ~/.claude/projects` — that's the only thing it needs. If the folder 
 haven't run Claude Code on this machine (or `$HOME` isn't what you think, which happens under
 `sudo`).
 
-If it lists sessions but the ones you expected are missing, press `TAB`: outside tmux, a session
-that finished its turn and hasn't moved in 90 seconds counts as history, not live, and history is
-only loaded then.
+If it lists sessions but the ones you expected are missing, press `TAB`: a session whose window you
+closed counts as history, not live, and history is only loaded then.
 
 </details>
 
@@ -1539,7 +1539,7 @@ python3 tests/todos.py
 ```
 
 That is the same entry point CI uses, so there is no hand-written list to fall out of sync: it
-collects the whole folder, prints a line per file and ends with the count. There are eighty-eight tests
+collects the whole folder, prints a line per file and ends with the count. There are ninety tests
 today, and CI runs every one of them on macOS and Ubuntu across Python 3.8, 3.12 and 3.13. Most
 guard against something that fails **silently**, which is why they exist at all:
 
@@ -1588,7 +1588,7 @@ House rules:
 - **A test you haven't seen fail doesn't count.** Break the code on purpose, watch it go red,
   then fix it. Half the tests here were written that way after the first version passed
   something it shouldn't have. Since 1.33.0 that ritual is a test of its own:
-  `tests/test_mutantes.py` breaks one hundred and ninety-nine real guards, one at a time, on a copy of the
+  `tests/test_mutantes.py` breaks two hundred and nine real guards, one at a time, on a copy of the
   tree, and
   fails if any of them survives — or if an anchor no longer exists, which means the catalogue
   went stale and the entry has to be rewritten rather than quietly skipped.

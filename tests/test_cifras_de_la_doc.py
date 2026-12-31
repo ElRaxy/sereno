@@ -48,8 +48,12 @@ def a_numero(txt):
     t = " ".join(txt.strip().lower().split())
     if t in ("cien", "one hundred", "a hundred"):
         return 100
+    if t in ("doscientos", "doscientas", "two hundred"):
+        return 200
     for cabeza, largo in (("ciento ", 100), ("one hundred and ", 100),
-                          ("a hundred and ", 100), ("one hundred ", 100)):
+                          ("a hundred and ", 100), ("one hundred ", 100),
+                          ("doscientos ", 200), ("doscientas ", 200),
+                          ("two hundred and ", 200), ("two hundred ", 200)):
         if t.startswith(cabeza):
             resto = a_numero(t[len(cabeza):])
             return None if resto is None else largo + resto
@@ -110,7 +114,8 @@ def main():
                   "no la documentacion" % (que, n))
             return 1
     if a_numero("forty-eight") != 48 or a_numero("cuarenta y ocho") != 48 \
-            or a_numero("veinticinco") != 25 or a_numero("fifty") != 50:
+            or a_numero("veinticinco") != 25 or a_numero("fifty") != 50 \
+            or a_numero("two hundred and five") != 205 or a_numero("doscientas cinco") != 205:
         print("FALLA: la conversion de letras a numero no funciona; sin ella este test "
               "no compara nada")
         return 1

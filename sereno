@@ -266,6 +266,10 @@ def lee_registro_cc(carpeta=None):
         except (OSError, ValueError):
             continue
         if h:
+            # Un corte deja el fichero del proceso muerto, y al reanudar hay dos con la misma
+            # sesion. Se encadenan: cual vale lo decide `registro_cc`, que sabe cual vive.
+            if h["sesion"] in fuera:
+                h["previo"] = fuera[h["sesion"]]
             fuera[h["sesion"]] = h
     return fuera
 
@@ -307,9 +311,15 @@ def registro_cc(ahora=None):
     t = time.time() if ahora is None else ahora
     if _CACHE_CC and t - _CACHE_CC.get("t", 0) < TTL_CC:
         return _CACHE_CC["v"]
-    crudo = lee_registro_cc()
-    vivos = pids_vivos([h["pid"] for h in crudo.values()])
-    v = {s: h for s, h in crudo.items() if h["pid"] in vivos}
+    todos = {}
+    for s, h in lee_registro_cc().items():
+        todos[s] = [h]
+        while h.get("previo"):
+            h = h["previo"]
+            todos[s].append(h)
+    vivos = pids_vivos([h["pid"] for hs in todos.values() for h in hs])
+    v = {s: next(h for h in hs if h["pid"] in vivos) for s, hs in todos.items()
+         if any(h["pid"] in vivos for h in hs)}
     _CACHE_CC.clear()
     _CACHE_CC.update(t=t, v=v)
     return v
@@ -1370,7 +1380,8 @@ def linea_codex(hijo, cols):
     return recorta("    " + GLIFO_CLI["codex"] + " " + _clean(" · ".join(partes)), cols)
 
 
-def live_sessions(con_ram=False, con_disco=True, fino=None, solo_activas=True):
+def live_sessions(con_ram=False, con_disco=True, fino=None, solo_activas=True,
+                  fino_disco=None):
     """`con_ram` cuesta un `ps -eo` de toda la maquina: 220 ms medidos con 9 sesiones.
 
     El hook que corre al abrir terminal solo dice cuantas hay, asi que ahi no se
@@ -1437,16 +1448,17 @@ def live_sessions(con_ram=False, con_disco=True, fino=None, solo_activas=True):
         # que existe para ver. Lo caza `tests/test_watch_flanco.py`.
         # Lo recien cerrado se excluye igual que lo que tmux ya ensena: si no, cerrar
         # una sesion la devuelve a la lista desde el disco y encima marcada como viva.
-        # Las que el CLI dice que estan trabajando o esperandote se libran del filtro por
-        # `mtime`: son justo las que el filtro tira, porque una sesion dentro de un `Bash`
-        # largo lleva minutos sin tocar su transcript. Es la parte de DESCUBRIR del
-        # registro, no solo la de puntuar: sin esto la fila no llega a existir y da igual
-        # lo bien que supieramos su estado.
-        trabajando = {sid for sid, h in registro_cc().items()
-                      if h["estado"] in ("busy", "waiting")}
+        # Las que tienen su proceso abierto se libran del filtro por `mtime`, digan lo que
+        # digan: una dentro de un `Bash` largo lleva minutos sin tocar su transcript, y una
+        # que ACABO hace diez minutos y te espera, tambien. Antes solo se salvaban `busy` y
+        # `waiting`, y la que acaba queda en `idle`: sin tmux desaparecia a los 90 segundos,
+        # que es la pregunta por la que existe este programa. Es la parte de DESCUBRIR del
+        # registro, no solo la de puntuar: sin esto la fila no llega a existir. Lo caza
+        # `tests/test_abiertas_sin_tmux.py`.
         rows += sesiones_de_disco(vistos=ids | cerradas_recientes(),
-                                  solo_activas=solo_activas, fino=fino,
-                                  protegidos=trabajando)
+                                  solo_activas=solo_activas,
+                                  fino=fino if fino_disco is None else fino_disco,
+                                  protegidos=set(registro_cc()))
     # El orden por defecto lo compone `ordena()`, que es pura y tiene test propio.
     # Antes iba aqui a pelo y ponia la sesion MAS parada la primera: justo debajo del
     # cursor, que es lo que abre ENTER.
@@ -1626,8 +1638,9 @@ def sesiones_de_disco(vistos=(), solo_activas=False, limite=40, fino=True,
     sesion viva que tmux no vea?" cuesta entonces un `stat` por fichero y no una
     lectura. Sin ese filtro, 1.248 transcript son 3,8 GB de cola por barrer.
 
-    `protegidos` son los `sessionId` que el registro del propio CLI da por vivos y
-    ocupados: se salvan del filtro por mtime aunque lleven diez minutos sin escribir.
+    `protegidos` son los `sessionId` que tienen su proceso abierto segun el registro del
+    propio CLI: se salvan del filtro por mtime aunque lleven diez minutos sin escribir, y
+    salen como vivas y no como historial.
     """
     if not PROJECTS.is_dir():
         return []
@@ -1647,12 +1660,20 @@ def sesiones_de_disco(vistos=(), solo_activas=False, limite=40, fino=True,
             continue
         cands.append((mt, p))
     cands.sort(reverse=True)
-    return [fila_de_transcript(p, mt, fino=fino) for mt, p in cands[:limite]]
+    # Un proyecto que se muda deja dos copias del mismo transcript. De una abierta sale la ultima
+    # escrita; de una cerrada, las dos, que puede que solo una tenga carpeta a la que volver.
+    ultima = {p.stem: p for _mt, p in reversed(cands)}
+    cands = [c for c in cands if c[1].stem not in protegidos or ultima[c[1].stem] is c[1]]
+    # El limite es para el historial: una abierta ni se cae por el ni le quita sitio.
+    hueco = {p for _mt, p in [c for c in cands if c[1].stem not in protegidos][:limite]}
+    return [fila_de_transcript(p, mt, fino=fino, abierta=p.stem in protegidos)
+            for mt, p in cands if p in hueco or p.stem in protegidos]
 
 
-def fila_de_transcript(p, mt=None, fino=True):
+def fila_de_transcript(p, mt=None, fino=True, abierta=False):
     """Una fila a partir de un `.jsonl` suelto. Vive aparte porque la quieren dos:
-    el barrido de `sesiones_de_disco` y la busqueda de `--find`."""
+    el barrido de `sesiones_de_disco` y la busqueda de `--find`. `abierta` es que su
+    proceso sigue ahi: entonces no es historial, por mucho que lleve callada."""
     if mt is None:
         try:
             mt = p.stat().st_mtime
@@ -1688,7 +1709,7 @@ def fila_de_transcript(p, mt=None, fino=True):
         fila["title_full"], fila["_dicho"] = ct, False
         fila["title"] = (ct[:33] + "\u2026") if len(ct) > 34 else ct
     fila["idle"] = max(0.0, time.time() - mt)
-    viva = fila["idle"] <= VIVA
+    viva = abierta or fila["idle"] <= VIVA
     # `working` sale del pulso, que mira el transcript; sin proceso que inspeccionar es
     # lo unico observable, y es honesto: si nadie escribe ahi, no esta trabajando.
     fila["working"] = bool((fila["pulso"].get("escribe")
@@ -3274,6 +3295,27 @@ def hay_warp():
         for base in (pathlib.Path("/Applications"), HOME / "Applications"))
 
 
+def otra_terminal(r):
+    """Donde sigue abierta una sesion que tmux no ve: su tty, "otra terminal" si no se sabe, o "".
+
+    Una de tmux se MUDA aqui con `attach -d`. Fuera de tmux no hay mudanza: lo unico que
+    queda es `--resume`, y eso con la otra ventana abierta son dos procesos escribiendo un
+    solo transcript. La documentacion de Claude Code avisa de que asi se pierden mensajes.
+    """
+    sid = (r.get("meta") or {}).get("id")
+    if not sid or r.get("abrir") or str(r.get("name", "")).startswith("cc-"):
+        return ""
+    h = registro_cc().get(sid)
+    if not h:
+        return ""
+    try:
+        tty = subprocess.run(["ps", "-o", "tty=", "-p", str(h["pid"])],
+                             capture_output=True, text=True, timeout=5).stdout.strip()
+    except Exception:
+        tty = ""
+    return tty.strip("?-") or _("another terminal")
+
+
 def abrir_sesion(r, callado=False):
     """Abre la sesion en una VENTANA NUEVA de Warp y deja esta terminal en paz.
 
@@ -3361,7 +3403,8 @@ def pestanas_de(rows, modelo=None):
     pestanas, sin_forma = [], []
     for r in rows:
         par = _comando_de(r, modelo)
-        if not par:
+        # Con otro modelo va `--fork-session`, que es una copia con id propio y no estorba.
+        if not par or (not modelo and otra_terminal(r)):
             sin_forma.append(r)
             continue
         cmd, cwd = par
@@ -5581,8 +5624,10 @@ def campos_panel(r, d, cwd_cur, ahora=None):
     tope_cur = tope_contexto(pu_cur.get("modelo"), ctx_cur,
                              pu_cur.get("ventana_1m"), pico_de(r))
     campos = [
-        (_("status"), d.get("fase") or "", 9 if (d.get("fase") or "").startswith("te espera")
-         else 7 if (d.get("fase") or "").startswith(("esperando", "escribiendo", "lleva")) else 4),
+        # El color sale del estado y no de la frase: mirando el texto, solo acertaba en
+        # castellano, y en ingles "waiting on you" salia gris.
+        (_("status"), d.get("fase") or "",
+         {"waiting": 9, "in_command": 7, "writing": 7}.get(estado_estable(r), 4)),
         # El cuarto elemento es lo que se copia al pinchar, y aqui NO es
         # lo que se pinta: la etiqueta ensena el nombre corto del proyecto
         # y la rama, pero lo que se pega en una terminal es la ruta entera.
@@ -6166,8 +6211,12 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
                 foco = rows[cur]["name"] if rows and 0 <= cur < len(rows) else foco
                 todas = recargar()
                 ultima_recarga = time.monotonic()
-            fuentes = clis_presentes(todas + extra)
-            base = todas + extra
+            # Lo que cargo TAB no se vuelve a leer, y una de ahi que se abra en otra terminal
+            # entra por las vivas: con las dos filas, una sola marca la abriria dos veces.
+            ya = _ids(todas) - {None}
+            base = todas + [r for r in extra if r.get("fuente") != "historial"
+                            or (r.get("meta") or {}).get("id") not in ya]
+            fuentes = clis_presentes(base)
             candidatas = [r for r in base if casa(r, filtro)
                           and (vista == "todas" or cli_de(r) == vista)]
             # Un trozo de transcript por vuelta, empezando por la fila que se esta
@@ -6924,17 +6973,17 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
                 # Antes, sin nada marcado, `r` abria TODAS las visibles de una vez. Es
                 # la tecla de al lado de las flechas y el gesto no se puede deshacer:
                 # ahora hay que decir cuales.
-                if not marcadas:
+                sel = [r for r in base if r["name"] in marcadas]
+                if not sel:                 # ni marcadas, ni sigue en la lista la que lo estaba
+                    marcadas.clear()
                     aviso = _("Mark which ones you want to resume first.")
                     continue
-                sel = [r for r in base if r["name"] in marcadas]
                 # Las que ya tenian pestana en otra ventana NO se caen de la lista.
                 # Se caian, y ese era el bug: marcabas seis, cuatro estaban abiertas en
                 # el otro Warp y solo se abrian dos — y si las seis lo estaban, ninguna.
                 # "Abrir aqui" es justo el gesto de traerselas, no de saltarselas; el
                 # `attach -d` de `_comando_de` las muda de ventana en vez de duplicarlas.
                 con_pestana = [r for r in sel if r["attached"]]
-                _sin_forma = pestanas_de(sel)[1]
                 if not ejecutar:
                     res["out"] = ("reopen", sel)
                     return
@@ -6961,13 +7010,26 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
                 # Igual que en el relevo: el modelo solo va si se eligio, sin cambiar la
                 # firma del `ejecutar` de siempre cuando no lo hay.
                 extra_m = (modelo_reabrir,) if modelo_reabrir else ()
+                # Aqui y no antes: con otro modelo es una copia aparte y si se puede. Y con el
+                # registro recien leido, que en dos segundos da tiempo a abrirla o a cerrarla.
+                _CACHE_CC.clear()
+                donde_esta = {} if modelo_reabrir else {r["name"]: otra_terminal(r) for r in sel}
+                otras = [t for t in donde_esta.values() if t]
+                sel = [r for r in sel if not donde_esta.get(r["name"])]
+                if not sel:
+                    aviso = _("Still open in {t}: go there. A second copy loses messages.", t=", ".join(otras))
+                    continue
+                _sin_forma = [r for r in sel if not _comando_de(r, modelo_reabrir)]
                 aviso, todas = ejecutar("reopen", sel, donde, *extra_m)
                 fuera = ([_("{n} moved here from another tab", n=len(con_pestana))]
-                         if con_pestana
-                         else []) + ([_("{n} cannot be opened from here",
-                                        n=len(_sin_forma))] if _sin_forma else [])
+                         if con_pestana else [])
+                if _sin_forma:
+                    fuera.append(_("{n} cannot be opened from here", n=len(_sin_forma)))
                 if fuera:
                     aviso += " \u00b7 " + ", ".join(fuera)
+                if otras:                   # delante: en 80 columnas el final se recorta
+                    aviso = (_("{n} left alone, open in {t}", n=len(otras), t=", ".join(otras))
+                             + " \u00b7 " + aviso)
                 res["toco"] = True
                 marcadas.clear()
                 ancla = None
@@ -6976,6 +7038,11 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
                 # No se sale del selector: la pestana desde la que miras la lista
                 # se queda como estaba y puedes abrir otra a continuacion.
                 if rows[cur].get("_vacio"):
+                    continue
+                _CACHE_CC.clear()
+                otra = otra_terminal(rows[cur])
+                if otra:
+                    aviso = _("Still open in {t}: go there. A second copy loses messages.", t=otra)
                     continue
                 if not hay_warp():
                     res["out"] = ("open", [rows[cur]])
@@ -7302,7 +7369,11 @@ def orphans():
             continue
         e["_transcript"] = transcript_of(e)
         out.append(e)
-    return out
+    # Reabierta a mano, sin el lanzador: lo dice el CLI. Se mira lo ultimo y sin cache, porque
+    # `--yes` reanuda lo que salga de aqui sin preguntar.
+    _CACHE_CC.clear()
+    abiertas = registro_cc()
+    return [e for e in out if e.get("id") not in abiertas]
 
 
 def describe(e):
@@ -7520,6 +7591,7 @@ def _T():
         "First get your bearings in that directory, then carry on the work above.":
             "Ori\u00e9ntate primero en ese directorio y luego sigue con el trabajo de arriba.",
         "{n} moved here from another tab": "{n} tra\u00eddas de otra pesta\u00f1a",
+        "{n} left alone, open in {t}": "{n} sin tocar, abierta(s) en {t}",
         "{n} cannot be opened from here": "{n} no se saben abrir desde aqu\u00ed",
         "None of those can be opened from here.":
             "Ninguna de esas se sabe abrir desde aqu\u00ed.",
@@ -7584,6 +7656,9 @@ def _T():
         "{n} compaction(s)": "{n} compactaci\u00f3n(es)",
         "(nothing matches)": "(nada coincide)",
         "All sessions": "Todas las sesiones",
+        "Still open in {t}: go there. A second copy loses messages.":
+            "Sigue abierta en {t}: ve allí. Una segunda copia pierde mensajes.",
+        "another terminal": "otra terminal",
         "Cancelled, nothing was closed.": "Cancelado, no se ha cerrado nada.",
         "The terminal is too short for the confirm box.":
             "La terminal es demasiado baja para el cuadro de confirmar.",
@@ -7992,7 +8067,8 @@ def que_hacen(tope_eventos=3):
     las filas en vez de para una: son 9-16 transcripts, no los 595 del historial.
     """
     filas = []
-    for r in ordena(live_sessions(con_ram=False), "activity"):
+    # Lo fino solo en las de disco: sin ello salen sin titulo. Las de tmux ya lo traen.
+    for r in ordena(live_sessions(con_ram=False, fino_disco=True), "activity"):
         if r.get("fuente", "claude") != "claude":
             continue          # las del historial no estan haciendo nada por definicion
         d = detalles(r)
@@ -9095,6 +9171,12 @@ def main():
                               else _("{n} stopped.", n=n))
             return dice_dejadas(ajenas, dudosas) or rc
 
+    # `--yes` reabre sin preguntar. Las que siguen abiertas en otra terminal no se pueden
+    # reabrir, y si no hay mas, toca mirar las huerfanas como si no estuvieran.
+    if "--yes" in argv and not {"--json", "--list", "--hook"} & set(argv):
+        _CACHE_CC.clear()
+        rows = [r for r in rows if not otra_terminal(r)]
+
     # ── sesiones vivas en tmux: siguen corriendo con Warp cerrado ──
     if rows:
         if "--json" in argv:
@@ -9171,7 +9253,7 @@ def main():
     if not items:
         hist = sesiones_de_disco(limite=40)
         if hist:
-            if hook or (not sys.stdin.isatty() and "--list" not in argv):
+            if hook or (("--yes" in argv or not sys.stdin.isatty()) and "--list" not in argv):
                 return 0           # al abrir terminal no se avisa de historial viejo
             if "--json" in argv:
                 print_json(hist)
@@ -9181,7 +9263,7 @@ def main():
                 print_live(hist)
                 return 0
             def recargar():
-                return sesiones_de_disco(limite=40)
+                return sesiones_de_disco(limite=40, protegidos=set(registro_cc()))
 
             accion = pick_ui(hist, ejecutar=ejecutor(recargar), recargar=recargar)
             if accion and accion[0] == "open":

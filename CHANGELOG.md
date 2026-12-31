@@ -59,8 +59,15 @@
 - `--find` encuentra palabras con tilde o eñe en mayúscula («Índice», «ESPAÑA»).
 - `--demo --disk` enseñaba títulos y proyectos de verdad, y `--demo` tu cuota. Las órdenes que solo leen el
   historial real (`--disk`, `--hoy`, `--find`, `--restore`) dicen en la demo que no tienen.
-- Los README dicen qué se pierde sin tmux: además de la memoria, cerrar sesiones y ver las que
-  llevan más de 90 segundos esperándote, que pasan al historial (`TAB`).
+- Sin tmux, una sesión que terminó su turno sigue en la lista mientras su ventana esté abierta, y
+  también sale en `--now` y en `--json`. A los 90 segundos pasaba al historial: quien no usa tmux
+  dejaba de ver justo las que le esperaban. Lo cubre `tests/test_abiertas_sin_tmux.py`.
+- `ENTER` y `r` sobre una sesión que sigue abierta en otra terminal, sin tmux, dicen en cuál está, y `--yes`
+  la deja como está. Antes arrancaban una segunda copia, y con dos copias de la misma sesión se pierden
+  mensajes.
+- `--now` enseña el título de las sesiones que no están en tmux; salía el identificador.
+- En inglés, el estado del panel recupera su color: «waiting on you» salía en gris.
+- Los README dicen qué se pierde sin tmux: la memoria de cada sesión y poder cerrarlas.
 - README, README.es y SECURITY: la descarga se verifica antes de moverla, faltaban `sysctl` y
   `cmux` entre los programas que se lanzan, `sereno-cuota` en SECURITY y seis variables en la
   tabla. `test_sin_red.py` ve ahora los programas que van en una variable.

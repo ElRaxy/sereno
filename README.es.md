@@ -551,8 +551,7 @@ sereno --json | jq -r '.sessions[] | .session_id'   # para pasárselos a `claude
 **Si no hay nada vivo, `--json` devuelve el historial de Claude Code**, o las huérfanas
 del registro si no hay historial. `select(.source == "claude")` quita el historial, no las
 huérfanas. Los otros CLI que enseña `TAB` no salen
-en `--json`, ni con `--all`. Fuera de tmux tampoco sale la que terminó su turno hace más de 90
-segundos; esa sí la añade `--all`.
+en `--json`, ni con `--all`.
 
 **`id` y `session_id` no son lo mismo, y conviene saber cuál quieres.** `id` es la **clave de la
 fila**: el nombre de la sesión de tmux en una viva (`cc-storefront-90a6fb95`) y el uuid en una del
@@ -1183,9 +1182,12 @@ una terminal enganchada, y poder matarlas de verdad. En macOS con Warp, `ENTER` 
 una **ventana nueva** en vez de quedarse con la que estás mirando.
 
 Los dos son opcionales. Sin ellos pierdes la columna de memoria — que entonces no ocupa nada, en
-vez de quedarse ahí vacía — y cerrar sesiones, y `ENTER` hace `exec` sobre la terminal actual.
-También dejas de ver las quietas: fuera de tmux, una sesión que terminó su turno hace más de 90
-segundos cuenta como historial aunque su ventana siga abierta. Pulsa `TAB` para verla.
+vez de quedarse ahí vacía — y cerrar sesiones, y `ENTER` hace `exec` sobre la terminal actual, salvo
+que siga abierta en otra: entonces te dice en cuál, porque con dos copias de la misma sesión se
+pierden mensajes.
+Las quietas siguen en la lista mientras su ventana esté abierta: Claude Code apunta sus procesos
+vivos en `~/.claude/sessions` y sereno lo lee. Con un Claude Code tan viejo que no lo escriba solo
+queda la transcripción, y entonces la que lleve 90 segundos callada está detrás de `TAB`.
 
 Abrir **varias a la vez** —`r` y `c`— va por uno de estos. `r` pregunta por cuál, cuando hay más
 de uno a mano; con uno solo no hay nada que elegir y no aparece ningún cuadro — salvo que
@@ -1358,9 +1360,8 @@ ejecuta, y es donde se reporta cualquier cosa explotable.
 Mira `ls ~/.claude/projects`, que es lo único que necesita. Si la carpeta está vacía es que no
 has usado Claude Code en esta máquina (o `$HOME` no es el que crees, cosa que pasa bajo `sudo`).
 
-Si lista sesiones pero faltan las que esperabas, pulsa `TAB`: fuera de tmux, una sesión que terminó
-su turno y lleva 90 segundos quieta cuenta como historial, no como viva, y el historial solo se
-carga entonces.
+Si lista sesiones pero faltan las que esperabas, pulsa `TAB`: una sesión cuya ventana cerraste
+cuenta como historial, no como viva, y el historial solo se carga entonces.
 
 </details>
 
@@ -1505,7 +1506,7 @@ python3 tests/todos.py
 ```
 
 Es la misma entrada que usa el CI, así que no hay lista escrita a mano que se quede atrás: recoge
-la carpeta entera, imprime una línea por fichero y termina con la cuenta. Hoy son ochenta y ocho tests,
+la carpeta entera, imprime una línea por fichero y termina con la cuenta. Hoy son noventa tests,
 y el CI los corre todos en macOS y Ubuntu contra Python 3.8, 3.12 y 3.13. Casi todos vigilan algo
 que falla **en silencio**, que es justo por lo que existen:
 
@@ -1545,7 +1546,7 @@ Normas de la casa:
 - **Un test que no has visto fallar no vale.** Rompe el código a propósito, míralo ponerse rojo y
   arréglalo. La mitad de estos se escribieron así, después de que la primera versión diera por
   bueno algo que no lo era. Desde la 1.33.0 ese ritual es un test más:
-  `tests/test_mutantes.py` rompe ciento noventa y nueve guardas de verdad, una a una, sobre una copia del
+  `tests/test_mutantes.py` rompe doscientas nueve guardas de verdad, una a una, sobre una copia del
   árbol, y
   falla si alguna sobrevive — o si un ancla ya no existe, que quiere decir que el catálogo se quedó
   viejo y hay que reescribir la entrada en vez de saltarla en silencio.

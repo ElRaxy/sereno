@@ -145,6 +145,25 @@ def prueba_campos(S):
     return fallos
 
 
+def prueba_color(S):
+    """El estado se pinta por lo que ES y no por como empieza la frase, que cambia de idioma."""
+    base = {"cerrado": True, "escribe": False, "herramienta": None}
+    casos = (("waiting", {"pulso": dict(base), "idle": 60}, 9),
+             ("in_command", {"pulso": dict(base, cerrado=False, herramienta="Bash"), "idle": 60}, 7),
+             ("writing", {"pulso": dict(base, cerrado=False, escribe=True), "idle": 1}, 7),
+             ("stopped", {"pulso": dict(base), "idle": 10 * 3600}, 4),
+             ("permiso", {"pulso": dict(base, herramienta="Bash", registro="waiting",
+                                        espera="permission prompt"), "idle": 60}, 9))
+    fallos = []
+    for nombre, fila, quiere in casos:
+        fila.update(name="n", created=None, mem_mb=None)
+        d = {"fase": S["_fase"](fila)}
+        sale = [c[2] for c in S["campos_panel"](fila, d, "") if c[1] == d["fase"]]
+        if sale != [quiere]:
+            fallos.append(f"{nombre} ({d['fase']!r}) se pinta con {sale} y no con {quiere}")
+    return fallos
+
+
 def prueba_bloques(S):
     """El choque va primero, y 'ahora mismo' solo cuando el recorrido no cabe."""
     fallos = []
@@ -178,6 +197,7 @@ def main():
     S = carga()
     fallos, n = prueba_reparto(S)
     fallos += prueba_campos(S)
+    fallos += prueba_color(S)
     fallos += prueba_bloques(S)
     for f in fallos[:20]:
         print("FALLO:", f)
