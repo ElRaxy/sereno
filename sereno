@@ -7082,14 +7082,9 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
                     continue
                 aviso = _("Cancelled, nothing was closed.")
 
-    # Limpiar la pantalla ANTES de entrar en curses, no desde dentro: `clearok` deja
-    # que curses decida, y lo que quedo escrito en la terminal antes de arrancar
-    # sobrevivio igual en la grabacion (una `s` suelta del comando anterior).
-    try:
-        sys.stdout.write("\033[2J\033[3J\033[H")
-        sys.stdout.flush()
-    except Exception:
-        pass
+    # Aqui NO se limpia la terminal. Curses pinta en la pantalla alternativa y al salir vuelve
+    # lo que habia. Un `\033[3J` puesto para que una grabacion saliera limpia borraba el
+    # historial entero de quien lo abria, y los aciertos que `--find` acababa de escribir.
     try:
         curses.wrapper(run)
     except Exception:
