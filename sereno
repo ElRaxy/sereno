@@ -7050,6 +7050,9 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
                 # se queda como estaba y puedes abrir otra a continuacion.
                 if rows[cur].get("_vacio"):
                     continue
+                if rows[cur].get("_demo"):  # sin Warp el selector se cerraba sin decir por que
+                    aviso = _("Nothing opens in the demo. With your own sessions, ENTER does.")
+                    continue
                 _CACHE_CC.clear()
                 otra = otra_terminal(rows[cur])
                 if otra:
@@ -7673,6 +7676,8 @@ def _T():
         "Discard": "Descartar",
         "Discarded {n} entries.": "Descartadas {n} entradas.",
         "Don't know how to open that one.": "No sé cómo abrir esa.",
+        "Nothing opens in the demo. With your own sessions, ENTER does.":
+            "En la demo no se abre nada. Con tus sesiones, ENTER sí.",
         "Don't know how to open {s}.": "No sé cómo abrir {s}.",
         "ENTER": "ENTER",
         "▸ another session is writing here too": "▸ otra sesión escribe aquí también",

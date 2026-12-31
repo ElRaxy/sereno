@@ -40,7 +40,8 @@ class SubprocesoConTty:
 
 def fila(nombre, sid):
     f = dict(ns["sesiones_demo"]()[2])        # una sin Codex colgando
-    f.update(name=nombre, attached=False, abrir=None, fuente="claude", meta={"id": sid, "cwd": "/"})
+    f.update(name=nombre, attached=False, abrir=None, fuente="claude", meta={"id": sid, "cwd": "/"},
+             _demo=False)                          # hace de una de verdad: ENTER la abre
     return f
 
 
