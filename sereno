@@ -6193,6 +6193,7 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
 
         marcadas, cur, top, aviso = set(), 0, 0, ""
         filtro, buscando, extra, ancla, ayuda = "", False, [], None, False
+        a_medias = b""                      # los bytes de una letra que aun no ha llegado entera
         vista_now = False
         modo, orden_inv = modo_orden_inicial()
         todas, foco = list(rows), None
@@ -6835,13 +6836,8 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
             # movimiento es un evento, y borrarlo arriba hacia que un "Abierta en una
             # ventana nueva" durara lo que tardas en rozar el raton.
             aviso = ""
-            if c in (ord("n"), ord("N")):
-                vista_now = True
-                continue
-            if c == ord("?"):
-                ayuda = True
-                continue
-
+            # El filtro va ANTES que cualquier tecla con letra: por debajo de `n` y de `?` no
+            # se podia escribir ninguna de las dos, y "coupon" abria la vista de `n`.
             if buscando:                    # modo filtro: casi todo es texto
                 if c == -1:
                     continue
@@ -6853,11 +6849,26 @@ def pick_ui(rows, muertas=False, ejecutar=None, recargar=None, vista_inicial="cl
                         buscando = False
                 elif 32 <= c < 127:
                     filtro += chr(c)
-                    cur = 0
+                    cur, a_medias = 0, b""
+                elif 128 <= c < 256:
+                    # Una tilde o una enie llegan byte a byte. Se juntan hasta que forman letra.
+                    a_medias += bytes((c,))
+                    try:
+                        filtro += a_medias.decode("utf-8")
+                        cur, a_medias = 0, b""
+                    except UnicodeDecodeError:
+                        if len(a_medias) >= 4:       # lo que manda no es UTF-8
+                            a_medias = b""
                 continue
 
+            if c in (ord("n"), ord("N")):
+                vista_now = True
+                continue
+            if c == ord("?"):
+                ayuda = True
+                continue
             if c == ord("/"):
-                buscando, filtro, cur = True, "", 0
+                buscando, filtro, cur, a_medias = True, "", 0, b""
                 continue
             # `s` y `S` viven aqui, con `/` y TAB, porque son lo mismo: mandan sobre QUE
             # se ve y en que sitio, no sobre la fila. Y el cursor sigue a SU sesion en
